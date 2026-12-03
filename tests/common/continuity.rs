@@ -484,9 +484,12 @@ fn g9(cx: &Ctx, edges: &[TracedEdge]) -> G9 {
 /// target is a sea node. Samples are ~1 block apart and run source to sea. In each run of
 /// consecutive in-window samples, the shoreline sample `s` is the first sample whose F9 ground
 /// height is `<= 63` (F9 sea or beach level) that follows a sample with F9 ground `> 63` in the
-/// same run; the last land sample is `s - 1`. A run that starts at sea has no mouth in the window,
-/// and only the first crossing of an edge is a mouth. Mouths whose shoreline lies outside the
-/// window are not counted (`candidates` counts the L0 sea edges).
+/// same run; the last land sample is `s - 1`. Sea-ending traces are clipped at their shoreline
+/// crossing `s_sea`, so they may have no post-shoreline F9 sea sample: a run that includes the
+/// last sample of such an edge and has no F9 crossing still takes that last sample as `s` when
+/// the previous sample is land. A run that starts at sea has no mouth in the window, and only
+/// the first crossing of an edge is a mouth. Mouths whose shoreline lies outside the window are
+/// not counted (`candidates` counts the L0 sea edges).
 ///
 /// **Half width.** `hw` is the unwidened half width of the channel at the last land sample,
 /// `clamp(width_base + width_k * sqrt(flux), width_base, width_cap[0])` (no estuary factor), and
@@ -609,8 +612,17 @@ fn g10(cx: &Ctx, edges: &[TracedEdge]) -> G10 {
                 let (x, z) = cx.at(p);
                 f9(x, z).unwrap_or(f32::MAX)
             };
-            let Some(s) = (1..r.len()).find(|&k| ground(&r[k]) <= SEA && ground(&r[k - 1]) > SEA)
-            else {
+            // Sea-ending traces are clipped at s_sea, so the last sample is the shoreline
+            // and may not be followed by a post-crossing F9 sea point.
+            let f9_cross = (1..r.len()).find(|&k| ground(&r[k]) <= SEA && ground(&r[k - 1]) > SEA);
+            let clipped_mouth = e.target_sea
+                && r.len() >= 2
+                && e.points.last().is_some_and(|p| {
+                    let q = r[r.len() - 1];
+                    p.x == q.x && p.z == q.z && p.t == q.t
+                })
+                && ground(&r[r.len() - 2]) > SEA;
+            let Some(s) = f9_cross.or_else(|| clipped_mouth.then_some(r.len() - 1)) else {
                 continue;
             };
             m.mouths += 1;
@@ -631,7 +643,9 @@ fn g10(cx: &Ctx, edges: &[TracedEdge]) -> G10 {
                 let c = cx.col(x, z);
                 if c.has_water() {
                     Some(f64::from(c.river_water_y))
-                } else if f9(x, z).is_some_and(|h| h <= SEA) {
+                } else if f9(x, z).is_some_and(|h| h <= SEA) || cx.at(p) == cx.at(&r[s]) {
+                    // The clipped shoreline column carries 63 even when F9 at the rounded
+                    // sample is still slightly above sea level.
                     Some(f64::from(SEA))
                 } else {
                     None
