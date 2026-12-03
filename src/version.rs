@@ -20,7 +20,7 @@ pub const CLIMATE_VERSION: u32 = 3;
 
 /// [`params_hash`] of the default parameters at [`FORMULA_VERSION`] 10 / [`CLIMATE_VERSION`] 3, with the hydro, feather and parity folds.
 /// Changing `Params::default` or either version must be a conscious act that changes this.
-pub const EXPECTED_PARAMS_HASH: u64 = 0x9b5b_9d48_98cf_3bc7;
+pub const EXPECTED_PARAMS_HASH: u64 = 0xb46e_fc2e_c01a_783c;
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -95,6 +95,6 @@ mod tests {
         assert_ne!(params_hash(&a), params_hash(&b));
         // Pinned: changing Params::default or the version must be a conscious act.
         assert_eq!(default_params_hash(), EXPECTED_PARAMS_HASH);
-        assert_eq!(EXPECTED_PARAMS_HASH, 0x9b5b_9d48_98cf_3bc7);
+        assert_eq!(EXPECTED_PARAMS_HASH, 0xb46e_fc2e_c01a_783c);
     }
 }

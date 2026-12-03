@@ -41,8 +41,8 @@ fn f9_grid_hash_pinned() {
 
 #[test]
 fn f9_versions_unchanged_by_feather() {
-    assert_eq!(default_params_hash(), 0x9b5b_9d48_98cf_3bc7);
-    assert_eq!(EXPECTED_PARAMS_HASH, 0x9b5b_9d48_98cf_3bc7);
+    assert_eq!(default_params_hash(), 0xb46e_fc2e_c01a_783c);
+    assert_eq!(EXPECTED_PARAMS_HASH, 0xb46e_fc2e_c01a_783c);
     assert_eq!(FORMULA_VERSION, 10);
 }
 

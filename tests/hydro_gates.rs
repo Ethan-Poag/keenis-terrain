@@ -177,7 +177,7 @@ fn hash_all(cols: &[[u32; 15]]) -> u64 {
 
 #[test]
 fn gate2_determinism() {
-    assert_eq!(HYDRO_VERSION, 3);
+    assert_eq!(HYDRO_VERSION, 4);
     assert_eq!(default_hydro_params_hash(), EXPECTED_HYDRO_PARAMS_HASH);
     let grid = Arc::new(gate2_grid());
     let n = grid.len();
@@ -285,7 +285,7 @@ fn f9_grid_hash(f: &KeenisField) -> u64 {
 
 #[test]
 fn gate3_f9_untouched() {
-    assert_eq!(default_params_hash(), 0x9b5b_9d48_98cf_3bc7);
+    assert_eq!(default_params_hash(), 0xb46e_fc2e_c01a_783c);
     assert_eq!(FORMULA_VERSION, 10);
     let h = KeenisHydro::new(SEED);
     // Hydro pass over the same grid on this thread first.

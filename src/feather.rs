@@ -482,7 +482,7 @@ mod tests {
         eprintln!("feather_params_hash = {h:#018x}");
         assert_eq!(h, EXPECTED_FEATHER_PARAMS_HASH);
         assert_eq!(FEATHER_VERSION, 1);
-        assert_eq!(crate::default_params_hash(), 0x9b5b_9d48_98cf_3bc7);
+        assert_eq!(crate::default_params_hash(), crate::EXPECTED_PARAMS_HASH);
         assert_eq!(crate::FORMULA_VERSION, 10);
     }
 

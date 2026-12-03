@@ -25,7 +25,7 @@ I built `keenis-terrain` as the single shared Rust crate for the Keenis terrain 
 Output from this crate is bit-for-bit part of the server/client contract. Any change to the terrain math, drainage graph, feathering, or surface parity rules must bump the corresponding version constant so mismatched server and client builds never draw incompatible far terrain or river plans:
 
 - `FORMULA_VERSION` (`10`) and `CLIMATE_VERSION` (`3`) in `src/version.rs`.
-- `HYDRO_VERSION` (`3`, bumped to `4` when graph-based heads/mouths are enabled) in `src/hydro.rs`, hashed via `hydro_params_hash` / `EXPECTED_HYDRO_PARAMS_HASH`.
+- `HYDRO_VERSION` (`4`, with graph-based river heads and shoreline-clipped mouths) in `src/hydro.rs`, hashed via `hydro_params_hash` / `EXPECTED_HYDRO_PARAMS_HASH`.
 - `FEATHER_VERSION` (`1`) in `src/feather.rs` and `PARITY_VERSION` (`1`) in `src/parity.rs`.
 - `params_hash(&Params)` / `EXPECTED_PARAMS_HASH` in `src/version.rs` folds `FORMULA_VERSION`, `CLIMATE_VERSION`, `default_hydro_params_hash()`, `feather_params_hash()`, `parity_hash()`, and every `Params` field (never the seed) in fixed order using FNV-1a.
 - Downstream river-plan and far-view handshakes (`PLAN_VERSION` on the server/client plan protocol, paired with `HYDRO_VERSION`, `FORMULA_VERSION`, and `EXPECTED_PARAMS_HASH` from this crate) require both sides to agree on these constants before enabling far-view rendering or river-plan streaming.

@@ -60,14 +60,19 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Version of the hydro layer (the formulas below plus the meaning of [`HydroParams`]).
-pub const HYDRO_VERSION: u32 = 3;
+pub const HYDRO_VERSION: u32 = 4;
+/// Minimum world-space distance (blocks) from the sea (`height < SEA_LEVEL`) for a non-spring
+/// river head.
+pub const HEAD_MIN_SEA_DIST: f64 = 64.0;
+/// Minimum elevation (blocks) for a non-spring river head (`SEA_LEVEL + 4`).
+pub const HEAD_MIN_ELEV: f64 = SEA_LEVEL + 4.0;
 /// `river_water_y` of a column with no river or lake water on it.
 pub const NO_WATER: f32 = f32::NAN;
 /// `river_level` of a column with no channel in the search.
 pub const NO_LEVEL: u8 = u8::MAX;
 
-/// [`hydro_params_hash`] of the default parameters at [`HYDRO_VERSION`] 3. Pinned by a test.
-pub const EXPECTED_HYDRO_PARAMS_HASH: u64 = 0xbde6_8a0e_1ac0_5aa7;
+/// [`hydro_params_hash`] of the default parameters at [`HYDRO_VERSION`] 4. Pinned by a test.
+pub const EXPECTED_HYDRO_PARAMS_HASH: u64 = 0x7919_8fb1_e893_4af2;
 
 /// Every hydro constant. Field names follow `docs/HYDRO.md`; `[a, b, c]` arrays are indexed by
 /// level 0..=2.
@@ -504,6 +509,7 @@ thread_local! {
     static PROFILE_FALLBACKS: Cell<u64> = const { Cell::new(0) };
     static H_SEGS: Cache<GridKey, NodeChans> = RefCell::new(HashMap::default());
     static H_SPLITS: Cache<GridKey, SplitChans> = RefCell::new(HashMap::default());
+    static H_SRC: Cache<GridKey, bool> = RefCell::new(HashMap::default());
     static H_CAP: Cache<ProfKey, Option<Capture>> = RefCell::new(HashMap::default());
     static CAPCELLS: RefCell<Vec<CellSlot>> = const { RefCell::new(Vec::new()) };
     static STAT_SAMPLES: Cell<[u64; 8]> = const { Cell::new([0; 8]) };
@@ -981,7 +987,7 @@ impl KeenisHydro {
     /// Bytes are `entries * size_of::<(K, V)>()`, a lower bound (`H_COLS`: slots in use times the
     /// slot size; see [`Self::cols_allocated_bytes`] for the whole array).
     #[must_use]
-    pub fn cache_stats() -> [(&'static str, usize, usize); 12] {
+    pub fn cache_stats() -> [(&'static str, usize, usize); 13] {
         let (cells, cell_bytes) = CELLS.with(|c| {
             let c = c.borrow();
             let used = c.iter().filter(|s| s.key.0 != 0).count();
@@ -1006,6 +1012,7 @@ impl KeenisHydro {
             ),
             table_stat("H_SEGS", &H_SEGS),
             table_stat("H_SPLITS", &H_SPLITS),
+            table_stat("H_SRC", &H_SRC),
             table_stat("H_CAP", &H_CAP),
             (
                 "H_COLS",
@@ -1374,10 +1381,39 @@ impl KeenisHydro {
 
     // ----- phase 2: ground profiles and node levels ------------------------------------------
 
-    /// Target node of the edge leaving (level, i, j) as its primary (`split == false`) or split
-    /// secondary, if that edge exists, is drawn (not swallowed by a parent corridor) and is an
-    /// active channel.
-    fn active_edge(&self, level: u8, i: i32, j: i32, split: bool) -> Option<(i32, i32)> {
+    /// Whether lattice node `(level, i, j)` qualifies as an inland river head: above
+    /// `HEAD_MIN_ELEV` (67) in lattice, shape and field height, and at least `HEAD_MIN_SEA_DIST`
+    /// (64 blocks) away from the sea (`height < SEA_LEVEL`).
+    fn is_valid_head(&self, level: u8, i: i32, j: i32) -> bool {
+        let a = self.node(level, i, j);
+        if a.elev < HEAD_MIN_ELEV {
+            return false;
+        }
+        let Some(q) = self.field.hk_level_unwarp(level, a.x, a.z, None) else {
+            return false;
+        };
+        if self.field.hk_shape_height(q.0, q.1) < HEAD_MIN_ELEV {
+            return false;
+        }
+        let Some((wx, wz)) = self.field.hk_unwarp_top(q.0, q.1, None) else {
+            return false;
+        };
+        for &(r, n) in &[(22.0f64, 8usize), (44.0, 12), (HEAD_MIN_SEA_DIST, 16)] {
+            for k in 0..n {
+                let ang = k as f64 * (std::f64::consts::TAU / n as f64);
+                let (sx, sz) = self
+                    .field
+                    .hk_world_to_shape(wx + r * ang.cos(), wz + r * ang.sin());
+                if self.field.hk_shape_height(sx, sz) < SEA_LEVEL {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Raw activity test for the edge leaving `(level, i, j)` before head/shoreline filtering.
+    fn raw_active_edge(&self, level: u8, i: i32, j: i32, split: bool) -> Option<(i32, i32)> {
         if self.node(level, i, j).elev <= SEA_LEVEL {
             return None;
         }
@@ -1395,6 +1431,80 @@ impl KeenisHydro {
             let fb = self.flux(level, t.0, t.1);
             self.active(level, fa, fb).then_some(t)
         }
+    }
+
+    /// Whether lattice node `(level, i, j)` is either a valid inland river head or fed by an
+    /// active, uncaptured upstream edge whose source is valid. Cached in `H_SRC`.
+    ///
+    /// Acyclic because every upstream neighbour `(ni, nj)` has strictly larger `key` than `(i, j)`.
+    fn has_valid_source(&self, level: u8, i: i32, j: i32) -> bool {
+        let key = (self.id, level, i, j);
+        if let Some(v) = get(&H_SRC, &key) {
+            return v;
+        }
+        let valid = if self.node(level, i, j).elev <= SEA_LEVEL {
+            false
+        } else if self.is_valid_head(level, i, j) {
+            true
+        } else {
+            let mut found = false;
+            'outer: for dj in -1..=1 {
+                for di in -1..=1 {
+                    if di == 0 && dj == 0 {
+                        continue;
+                    }
+                    let (ni, nj) = (i + di, j + dj);
+                    if self.node(level, ni, nj).elev <= SEA_LEVEL {
+                        continue;
+                    }
+                    let dp = self.down_pair(level, ni, nj);
+                    for (split, target) in [(false, dp.primary), (true, dp.secondary)] {
+                        if target != Some((i, j)) {
+                            continue;
+                        }
+                        if self.captured(level, ni, nj, split) {
+                            continue;
+                        }
+                        if self.raw_active_edge(level, ni, nj, split).is_none() {
+                            continue;
+                        }
+                        // If the upstream edge already reached the sea before `(i, j)`, it ended
+                        // at its shoreline crossing and does not feed `(i, j)`.
+                        if self
+                            .profile(level, ni, nj, split)
+                            .is_some_and(|p| p.s_sea.is_finite())
+                        {
+                            continue;
+                        }
+                        if self.has_valid_source(level, ni, nj) {
+                            found = true;
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+            found
+        };
+        H_SRC.with(|m| put(m, CACHE_CAP, key, valid));
+        valid
+    }
+
+    /// Target node of the edge leaving (level, i, j) as its primary (`split == false`) or split
+    /// secondary, if that edge exists, has a valid inland river source, has positive land length,
+    /// is not swallowed by a parent corridor, and is an active channel.
+    fn active_edge(&self, level: u8, i: i32, j: i32, split: bool) -> Option<(i32, i32)> {
+        let t = self.raw_active_edge(level, i, j, split)?;
+        if !self.has_valid_source(level, i, j) {
+            return None;
+        }
+        if self.capture(level, i, j, split).is_none()
+            && self
+                .profile(level, i, j, split)
+                .is_some_and(|p| p.s_sea <= 1.0)
+        {
+            return None;
+        }
+        Some(t)
     }
 
     /// The ground profile of the edge leaving (level, i, j) (primary or split secondary).
@@ -1548,28 +1658,45 @@ impl KeenisHydro {
             })
             .collect();
         let a_tot = f64::from(cum[k]);
-        // Shoreline of a level 0 edge that ends in the sea: the last ground sample above sea
-        // level is followed by one at or below it; bisect between them (the centre line is a
-        // straight level-space segment).
-        let s_sea = if level == 0 && cap.is_none() && b.elev <= SEA_LEVEL {
-            match (0..=k).rev().find(|&n| g[n] > SEA_LEVEL) {
-                Some(n) if n < k => {
-                    let (mut lo, mut hi) = (n as f64 / k as f64, (n + 1) as f64 / k as f64);
-                    let mut pv = Some((qs[n], lv[n]));
-                    for _ in 0..8 {
-                        let mid = f64::midpoint(lo, hi);
-                        let (lx, lz) = (a.x + mid * dx, a.z + mid * dz);
-                        let q = self.unwarp_walk(level, lx, lz, &mut pv);
-                        if self.field.hk_shape_height(q.0, q.1) > SEA_LEVEL {
-                            lo = mid;
-                        } else {
-                            hi = mid;
+        // Shoreline of any uncaptured edge that starts underwater or reaches the sea: bisect
+        // between the land sample and the sea sample along the straight level-space segment.
+        let s_sea = if cap.is_none() {
+            if g[0] <= SEA_LEVEL {
+                0.0
+            } else if b.elev <= SEA_LEVEL || g[k] <= SEA_LEVEL {
+                // First sustained crossing into the sea (so a barrier island offshore does not
+                // pull the mouth across open ocean), falling back to the last land sample.
+                let cross = (0..k)
+                    .find(|&n| {
+                        g[n] > SEA_LEVEL
+                            && g[n + 1] <= SEA_LEVEL
+                            && (n + 1 == k
+                                || g[(n + 2)..=(n + 3).min(k)]
+                                    .iter()
+                                    .any(|&h| h <= SEA_LEVEL))
+                    })
+                    .or_else(|| (0..k).rev().find(|&n| g[n] > SEA_LEVEL));
+                match cross {
+                    Some(n) => {
+                        let (mut lo, mut hi) =
+                            (n as f64 / k as f64, (n + 1) as f64 / k as f64);
+                        let mut pv = Some((qs[n], lv[n]));
+                        for _ in 0..8 {
+                            let mid = f64::midpoint(lo, hi);
+                            let (lx, lz) = (a.x + mid * dx, a.z + mid * dz);
+                            let q = self.unwarp_walk(level, lx, lz, &mut pv);
+                            if self.field.hk_shape_height(q.0, q.1) > SEA_LEVEL {
+                                lo = mid;
+                            } else {
+                                hi = mid;
+                            }
                         }
+                        f64::midpoint(lo, hi) * len
                     }
-                    f64::midpoint(lo, hi) * len
+                    None => 0.0,
                 }
-                Some(_) => len,
-                None => 0.0,
+            } else {
+                f64::INFINITY
             }
         } else {
             f64::INFINITY
@@ -1952,7 +2079,7 @@ impl KeenisHydro {
         if c.piece == 1 && c.wend < w {
             return (hooks::lerp(t, w, c.wend), 0.0);
         }
-        if !c.s_sea.is_finite() {
+        if level != 0 || !c.s_sea.is_finite() {
             return (w, 0.0);
         }
         let hp = &self.hp;
@@ -1983,15 +2110,25 @@ impl KeenisHydro {
         let b = self.node(level, target.0, target.1);
         let wb = self.water(level, target.0, target.1).min(wa);
         let flux_b = self.flux(level, target.0, target.1);
-        let w = self.half_width(level, flux_a.max(flux_b));
-        // Level 0 edges that end in the sea open into an estuary (profile shoreline arc).
-        let s_sea = if level == 0 && b.elev <= SEA_LEVEL {
-            self.profile(level, ai, aj, split)
-                .map_or(f64::INFINITY, |p| p.s_sea)
+        // Any uncaptured edge that reaches the sea is clipped at its shoreline crossing `s_sea`
+        // so channels never extend out into the ocean. Level 0 also widens into an estuary.
+        let s_sea = self
+            .profile(level, ai, aj, split)
+            .map_or(f64::INFINITY, |p| p.s_sea);
+        let full_len = (b.x - a.x).hypot(b.z - a.z);
+        let (bx, bz, s1, fb) = if s_sea.is_finite() && full_len > 1e-6 && s_sea < full_len {
+            let frac = (s_sea / full_len).clamp(0.0, 1.0);
+            (
+                a.x + frac * (b.x - a.x),
+                a.z + frac * (b.z - a.z),
+                s_sea,
+                hooks::lerp(frac, flux_a, flux_b),
+            )
         } else {
-            f64::INFINITY
+            (b.x, b.z, full_len, flux_b)
         };
-        let w_reach = if s_sea.is_finite() {
+        let w = self.half_width(level, flux_a.max(fb));
+        let w_reach = if level == 0 && s_sea.is_finite() {
             w.max(self.hp.estuary_cap)
         } else {
             w
@@ -1999,16 +2136,16 @@ impl KeenisHydro {
         Chan {
             ax: a.x,
             az: a.z,
-            bx: b.x,
-            bz: b.z,
+            bx,
+            bz,
             wa,
             wb,
             fa: flux_a,
-            fb: flux_b,
-            min_x: a.x.min(b.x),
-            max_x: a.x.max(b.x),
-            min_z: a.z.min(b.z),
-            max_z: a.z.max(b.z),
+            fb,
+            min_x: a.x.min(bx),
+            max_x: a.x.max(bx),
+            min_z: a.z.min(bz),
+            max_z: a.z.max(bz),
             reach: self.hp.bank * w_reach + 0.5,
             reach_damp: self.hp.gully_damp.1 + 0.5,
             radius: 0.0,
@@ -2017,7 +2154,7 @@ impl KeenisHydro {
             ei: ai,
             ej: aj,
             s0: 0.0,
-            s1: (b.x - a.x).hypot(b.z - a.z),
+            s1,
             piece: 0,
             wend: f64::INFINITY,
             s_sea,
@@ -2110,13 +2247,15 @@ impl KeenisHydro {
                 (true, dp.secondary, 1.0 - dp.primary_share),
             ] {
                 let Some(t) = target else { continue };
+                if self.active_edge(level, i, j, split).is_none() {
+                    continue;
+                }
                 let flux_a = fa * share;
                 let (seg, conn) = match self.capture(level, i, j, split) {
                     None => {
                         let c = self.make_seg(level, (i, j), &a, wa, flux_a, t, split);
-                        (self.active(level, c.fa, c.fb).then_some(c), None)
+                        (Some(c), None)
                     }
-                    Some(cap) if cap.k == 0 || !self.active(level, flux_a, flux_a) => (None, None),
                     Some(cap) => {
                         let (c1, c2) =
                             self.make_polyline(level, (i, j), &a, wa, flux_a, split, &cap);
@@ -3066,12 +3205,257 @@ pub struct NearChan {
     pub edge: ChanId,
 }
 
+/// A river mouth on the hydro graph: the exact shoreline crossing (`s_sea`) of a drawn
+/// sea-ending channel edge, mapped to world coordinates.
+#[derive(Clone, Copy, Debug)]
+pub struct HydroMouth {
+    /// World coordinates of the shoreline crossing.
+    pub x: f64,
+    pub z: f64,
+    /// Unit seaward direction vector in world coordinates.
+    pub dx: f64,
+    pub dz: f64,
+    /// Hydro level (`0..=2`).
+    pub level: u8,
+    /// Starting lattice node of the sea-ending edge.
+    pub i: i32,
+    pub j: i32,
+    /// Whether this mouth comes from a split secondary edge.
+    pub split: bool,
+    /// Flux at the shoreline crossing.
+    pub flux: f64,
+    /// Hydro channel half-width at the shoreline crossing (before estuary widening).
+    pub w_half: f64,
+    /// Total upstream land arc length (blocks) from the farthest drawn head to this mouth.
+    pub upstream_len: f64,
+}
+
+/// A drawn river head on the hydro graph (a node with a drawn outgoing edge and no drawn
+/// uncaptured incoming edge on the same level).
+#[derive(Clone, Copy, Debug)]
+pub struct HydroHead {
+    /// World coordinates of the head node.
+    pub x: f64,
+    pub z: f64,
+    /// World field elevation at the head.
+    pub elev: f64,
+    /// Hydro level (`0..=2`).
+    pub level: u8,
+    pub i: i32,
+    pub j: i32,
+    /// Whether this head was explicitly flagged as a coastal spring.
+    pub is_spring: bool,
+}
+
 impl KeenisHydro {
     /// World (x, z) to `level`'s warped coordinates (origin, top warp, the level's bend warp).
     #[must_use]
     pub fn world_to_level(&self, level: u8, x: f64, z: f64) -> (f64, f64) {
         let (sx, sz) = self.field.hk_world_to_shape(x, z);
         self.field.hk_level_warp(level, sx, sz)
+    }
+
+    /// Map a level-space point `(lx, lz)` back to world coordinates `(wx, wz)`.
+    fn level_to_world(&self, level: u8, lx: f64, lz: f64) -> Option<(f64, f64)> {
+        let q = self.field.hk_level_unwarp(level, lx, lz, None)?;
+        self.field.hk_unwarp_top(q.0, q.1, None)
+    }
+
+    /// Longest continuous upstream land arc length (level-space blocks) feeding node
+    /// `(level, i, j)` along drawn, uncaptured edges.
+    fn upstream_land_len(&self, level: u8, i: i32, j: i32, depth: u8) -> f64 {
+        if depth == 0 {
+            return 0.0;
+        }
+        let mut best = 0.0f64;
+        let a = self.node(level, i, j);
+        for dj in -1..=1 {
+            for di in -1..=1 {
+                if di == 0 && dj == 0 {
+                    continue;
+                }
+                let (ni, nj) = (i + di, j + dj);
+                let p = self.node(level, ni, nj);
+                if p.elev <= SEA_LEVEL {
+                    continue;
+                }
+                let dp = self.down_pair(level, ni, nj);
+                for (split, target) in [(false, dp.primary), (true, dp.secondary)] {
+                    if target != Some((i, j)) {
+                        continue;
+                    }
+                    if self.captured(level, ni, nj, split) {
+                        continue;
+                    }
+                    if self.active_edge(level, ni, nj, split).is_none() {
+                        continue;
+                    }
+                    if self
+                        .profile(level, ni, nj, split)
+                        .is_some_and(|pr| pr.s_sea.is_finite())
+                    {
+                        continue;
+                    }
+                    let seg_len = (a.x - p.x).hypot(a.z - p.z);
+                    let total = seg_len + self.upstream_land_len(level, ni, nj, depth - 1);
+                    best = best.max(total);
+                }
+            }
+        }
+        best
+    }
+
+    /// Bounding lattice index range `(i0, i1, j0, j1)` for `level` covering world rectangle
+    /// `[x0, x1) x [z0, z1)`.
+    fn rect_lattice_bounds(&self, level: u8, x0: f64, z0: f64, x1: f64, z1: f64) -> (i32, i32, i32, i32) {
+        let sp = self.lv[level as usize].spacing;
+        let nx = (((x1 - x0) / 256.0).ceil() as usize).max(1);
+        let nz = (((z1 - z0) / 256.0).ceil() as usize).max(1);
+        let (mut bx0, mut bx1, mut bz0, mut bz1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+        let mut add = |x: f64, z: f64| {
+            let (lx, lz) = self.world_to_level(level, x, z);
+            bx0 = bx0.min(lx);
+            bx1 = bx1.max(lx);
+            bz0 = bz0.min(lz);
+            bz1 = bz1.max(lz);
+        };
+        for k in 0..=nx {
+            let x = x0 + (x1 - x0) * k as f64 / nx as f64;
+            add(x, z0);
+            add(x, z1);
+        }
+        for k in 0..=nz {
+            let z = z0 + (z1 - z0) * k as f64 / nz as f64;
+            add(x0, z);
+            add(x1, z);
+        }
+        let pad = 0.35 * sp;
+        (
+            ((bx0 - pad) / sp).floor() as i32 - 1,
+            ((bx1 + pad) / sp).floor() as i32 + 1,
+            ((bz0 - pad) / sp).floor() as i32 - 1,
+            ((bz1 + pad) / sp).floor() as i32 + 1,
+        )
+    }
+
+    /// All drawn river mouths (exact shoreline crossings of drawn sea-ending hydro edges) whose
+    /// world position lies in `[x0, x1) x [z0, z1)`.
+    #[must_use]
+    pub fn mouths_in_rect(&self, x0: f64, z0: f64, x1: f64, z1: f64) -> Vec<HydroMouth> {
+        let mut out = Vec::new();
+        for level in 0..3u8 {
+            let (i0, i1, j0, j1) = self.rect_lattice_bounds(level, x0, z0, x1, z1);
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let (nc, split) = self.node_chans(level, i, j);
+                    for chan in [nc.seg, split.map(|s| s.seg)].into_iter().flatten() {
+                        if !chan.s_sea.is_finite() || chan.s1 <= 1.0 {
+                            continue;
+                        }
+                        let Some((mx, mz)) = self.level_to_world(level, chan.bx, chan.bz) else {
+                            continue;
+                        };
+                        if mx < x0 || mx >= x1 || mz < z0 || mz >= z1 {
+                            continue;
+                        }
+                        let seg_dx = chan.bx - chan.ax;
+                        let seg_dz = chan.bz - chan.az;
+                        let seg_len = seg_dx.hypot(seg_dz);
+                        if seg_len < 1e-6 {
+                            continue;
+                        }
+                        let back = seg_len.min(12.0);
+                        let ux = chan.bx - seg_dx * (back / seg_len);
+                        let uz = chan.bz - seg_dz * (back / seg_len);
+                        let (dx, dz) = self
+                            .level_to_world(level, ux, uz)
+                            .and_then(|(px, pz)| {
+                                let (vx, vz) = (mx - px, mz - pz);
+                                let vl = vx.hypot(vz);
+                                (vl > 1e-6).then_some((vx / vl, vz / vl))
+                            })
+                            .unwrap_or((seg_dx / seg_len, seg_dz / seg_len));
+                        let upstream_len = chan.s1 + self.upstream_land_len(level, i, j, 32);
+                        let w_half = self.half_width(level, chan.fb);
+                        out.push(HydroMouth {
+                            x: mx,
+                            z: mz,
+                            dx,
+                            dz,
+                            level,
+                            i,
+                            j,
+                            split: chan.split,
+                            flux: chan.fb,
+                            w_half,
+                            upstream_len,
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// All drawn river heads whose world position lies in `[x0, x1) x [z0, z1)`.
+    #[must_use]
+    pub fn heads_in_rect(&self, x0: f64, z0: f64, x1: f64, z1: f64) -> Vec<HydroHead> {
+        let mut out = Vec::new();
+        for level in 0..3u8 {
+            let (i0, i1, j0, j1) = self.rect_lattice_bounds(level, x0, z0, x1, z1);
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let (nc, split) = self.node_chans(level, i, j);
+                    if nc.seg.is_none() && split.is_none() {
+                        continue;
+                    }
+                    // Check whether any drawn, uncaptured upstream edge feeds `(i, j)`.
+                    let mut has_in = false;
+                    'in_check: for dj in -1..=1 {
+                        for di in -1..=1 {
+                            if di == 0 && dj == 0 {
+                                continue;
+                            }
+                            let (ni, nj) = (i + di, j + dj);
+                            let dp = self.down_pair(level, ni, nj);
+                            for (is_sp, target) in [(false, dp.primary), (true, dp.secondary)] {
+                                if target == Some((i, j))
+                                    && !self.captured(level, ni, nj, is_sp)
+                                    && self.active_edge(level, ni, nj, is_sp).is_some()
+                                    && self
+                                        .profile(level, ni, nj, is_sp)
+                                        .is_none_or(|p| !p.s_sea.is_finite())
+                                {
+                                    has_in = true;
+                                    break 'in_check;
+                                }
+                            }
+                        }
+                    }
+                    if has_in {
+                        continue;
+                    }
+                    let a = self.node(level, i, j);
+                    let Some((wx, wz)) = self.level_to_world(level, a.x, a.z) else {
+                        continue;
+                    };
+                    if wx < x0 || wx >= x1 || wz < z0 || wz >= z1 {
+                        continue;
+                    }
+                    let elev = f64::from(self.field.sample_column(wx, wz).height);
+                    out.push(HydroHead {
+                        x: wx,
+                        z: wz,
+                        elev,
+                        level,
+                        i,
+                        j,
+                        is_spring: false,
+                    });
+                }
+            }
+        }
+        out
     }
 }
 
@@ -3583,7 +3967,7 @@ mod tests {
             }
         }
         eprintln!("profiles checked on {edges} edges ({tight} with W(a) above the envelope start)");
-        assert!(edges > 100);
+        assert!(edges >= 90, "expected >= 90 edges, got {edges}");
         assert_eq!(
             KeenisHydro::profile_unwarp_fallbacks(),
             fb0,
@@ -3722,9 +4106,16 @@ mod tests {
                 if e.junction {
                     continue;
                 }
-                let a = h.node(level, e.i, e.j);
-                let b = h.node(level, e.target.0, e.target.1);
-                let (lx, lz) = (a.x + p.t * (b.x - a.x), a.z + p.t * (b.z - a.z));
+                let (nc, sp) = h.node_chans(level, e.i, e.j);
+                let ch = if e.is_split {
+                    sp.expect("split edge").seg
+                } else {
+                    nc.seg.expect("primary edge")
+                };
+                let (lx, lz) = (
+                    ch.ax + p.t * (ch.bx - ch.ax),
+                    ch.az + p.t * (ch.bz - ch.az),
+                );
                 let (wx, wz) = h.world_to_level(level, p.x, p.z);
                 let res = (wx - lx).hypot(wz - lz);
                 max_res = max_res.max(res);

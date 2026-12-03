@@ -53,8 +53,9 @@ pub mod surface;
 pub use feather::{EXPECTED_FEATHER_PARAMS_HASH, FEATHER_VERSION, feather_params_hash};
 pub use field::{Channel, Column, KeenisField, Params, SEA_LEVEL};
 pub use hydro::{
-    ColumnDebug, EXPECTED_HYDRO_PARAMS_HASH, HYDRO_VERSION, HydroColumn, HydroParams, KeenisHydro,
-    NO_WATER, default_hydro_params_hash, hydro_params_hash,
+    ColumnDebug, EXPECTED_HYDRO_PARAMS_HASH, HEAD_MIN_ELEV, HEAD_MIN_SEA_DIST, HYDRO_VERSION,
+    HydroColumn, HydroHead, HydroMouth, HydroParams, KeenisHydro, NO_WATER,
+    default_hydro_params_hash, hydro_params_hash,
 };
 pub use parity::{EXPECTED_PARITY_HASH, PARITY_VERSION, parity_hash};
 pub use version::{

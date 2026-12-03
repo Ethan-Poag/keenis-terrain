@@ -1,8 +1,6 @@
 # KeenisHydro (rivers), phase 1 — design and implementation spec
 
-Status: phase 1 (offline formula and invariants) plus phase 2 step 1 (section 8). `HYDRO_VERSION = 3`. Not wired into Pumpkin or
-the client yet. Formula 10 (`field.rs` maths from F9, `FORMULA_VERSION = 10`, `EXPECTED_PARAMS_HASH =
-0x9b5b9d4898cf3bc7`) is untouched and bit-identical.
+Status: phase 1 (offline formula and invariants) plus phase 2 step 1 (section 8) plus graph-based heads/mouths (`HYDRO_VERSION = 4`, `EXPECTED_HYDRO_PARAMS_HASH = 0x7919_8fb1_e893_4af2`, `EXPECTED_PARAMS_HASH = 0xb46e_fc2e_c01a_783c`). Non-spring river heads require `HEAD_MIN_SEA_DIST = 64` blocks from sea and `HEAD_MIN_ELEV = 67` (`has_valid_source`, cached in `H_SRC`); uncaptured sea-ending edges on levels `0..=2` clip at their bisected shoreline crossing `s_sea` (`mouths_in_rect` / `heads_in_rect`). Formula 10 (`field.rs` maths from F9, `FORMULA_VERSION = 10`) is untouched and bit-identical.
 
 Source of the ideas: `rivers-proto/src/hydro.rs` (clean-room MIT prototype, same author/project)
 and `rivers-proto/RIVERS-DESIGN.md`. No code from GPL/LGPL/MPL projects.
