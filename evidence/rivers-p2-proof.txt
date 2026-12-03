@@ -1,0 +1,246 @@
+rivers p2 proof (job cc-rivers-p2-r2) -- crate rivers-f10 @ 9cd687d, Pumpkin rivers-f10 @ e783ef70c
+generated 2026-11-26 HST, world seed 42069 (confirmed from the world copy's level.dat), terrain keyed with seeds::terrain_seed like the server. Offline tool runs only; no servers, no ports.
+Offline verification run (map4096, gates, continuity, tests, map-p2lake, map-p2est, lakefind).
+Machine load during runs: 5-8 (other jobs). Phase 1 numbers are from evidence/rivers-p1-proof.txt (p1 code, 516169d) and NOTES.md step0 baselines (p1 code re-measured on the same window).
+
+== PHASE 2 GATES, p1 vs p2 ==
+Spawn window: x [-3584,512) z [-512,3584), 4096x4096, seed 42069 ("S"). 2048 windows: seed 12345 (-4352,-3328); seed 0 (0,-3072).
+G6 wet rivers (PASS on %, FAIL on 10x):
+  wet fraction L0   : p1 0.1997 -> p2 1.0000 (57602/57602)   [12345: 1.0000; seed 0: 0.9887]   need >= 0.95 -> PASS
+  wet fraction L1   : p1 0.1299 -> p2 0.9980 (188864/189239) [12345: 1.0000; seed 0: 0.9995]   need >= 0.95 -> PASS
+  floating water (height >= water): 0 -> 0; non-lake water < 63: 0 -> 0; water on F9 sea: 0 -> 0; levee (bank/levee column > water+0.5): p1 5878 -> p2 0 -> PASS
+  water columns on L0+L1 channels: p1 43,352 -> p2 246,466 = 5.73x; spec asked >= 10x (>= 430,000): FAIL (g6_water_columns_10x, #[ignore]d in the suite, fails under --include-ignored).
+    Why unreachable: wet columns are bounded by columns within half_width of a centreline; that footprint is 246,841 (57,602 L0 + 189,239 L1), measured 246,466 (99.85% of it). 10x needs wider channels (src change, not done). Replacement test g6_wet_columns_cover_footprint (wet >= 0.95 x footprint) passes.
+  Water columns by level (S): p1 L0=10698 L1=32654 L2=454754 -> p2 L0=57602 L1=188864 L2=458334; total water p1 498,106 -> p2 704,800 (fraction of land 0.0330 -> 0.0467).
+  L1 trench (F9 h - hydro h, in-channel land): accepted as gorges. p2 max 76.762 (x=-792 z=3491), p99 49.04, p50 2.416, > 10: 19084, > 30: 7895 (of 189239). Before r2 item 3: max 142.5, > 30: 20352. L0 max 15.98 p99 13.75, > 30: 0. Not reached: max <= 24 / zero > 30 (escarpments where F9 falls 1.2-1.5 blocks/block; see NOTES r2 item 3).
+G7 continuity of L0/L1 rivers (PASS): p1 (step0 def) 23 edges, longest dry 1469.2, dry stretches > 2: 43, dry samples 14422, W rises 0 -> p2 21 edges, 19,847 blocks, longest dry 0.0, dry > 2: 0, dry samples 0, W rises 0, node continuity 13 pairs max |dW| 0.0000.
+   [12345: 7 edges 5603 blocks, dry 0; seed 0: 4 edges 4417 blocks, dry 0]
+G8 steps (PASS): p1 water pairs 962,233, |dW| > 2: 247, max 4.666 -> p2 1,359,741 pairs, > 2: 0, max 1.034; primary L0/L1 pairs 429,063 max 0.992 (p1 primary max 0.772 at step0, 80011 pairs; p2 allowed <= 1.0); same-level primary > 1: 0; split pairs 43,035 max 0.324.
+   Junctions: p1 26 (23 with |dW| > 1, max 239.0) -> p2 9 drawn captured edges ending in S (12 in all): 0 failures, max diff 0.000. [12345: 2/0 fail, seed 0: 2/0 fail; max pair step 1.082 / 0.972]
+G9 parallel creeks (PASS): p1 37 runs / 2123 blocks, 18 runs >= 64 -> p2 10 runs / 173 blocks, 0 runs >= 64 (12345: 2 runs 64 blocks, 0 >= 64; seed 0: 2 runs 31 blocks, 0 >= 64).
+G10 estuaries (PASS where measurable): S contains NO L0 shoreline (4 L0 sea edges, all end outside), so G10 is vacuous on S (p1 and p2: 0 mouths). Measured on estuary windows: seed 12345 (-4352,-3328) 1 mouth ratio 1.786; seed 0 (0,-3072) 1 mouth ratio 1.950; 42069 window (8900,-600,2048) 2 mouths (one ratio 2.250, max step 0.070; window max step 0.889). From the continuity suite: 7 mouth rows over 6 windows, ratio median 2.529, min 1.742 (need >= 1.5), max centre-line step 0.889 (<= 1), dry 0, narrowing 0. p1 code on 3 windows: ratios 0.50/0.56/0.54, all narrowing.
+G11 visual: PNGs below; to be described by the lead in NOTES.md after inspection. Not judged here.
+G12 Pumpkin flake verdict: Pumpkin keenis tests (cargo test -p pumpkin-world --release --lib keenis) single-test runs of "the keenis pack must build an overworld": fresh1-5 1 passed/0/0, reruns 1-5 1/0/0, full keenis run 23 passed / 0 failed / 10 ignored (cc-rivers-p2-r2-flake-full.log). The earlier 8/15/10 on a fresh build is a PROBABLE FLAKE: generation_for_set in pumpkin-world runtime.rs silently falls back to None when build() returns Err; the CACHE lock is not held across build, so about 23 parallel tests build the pack concurrently, touching process-global biome/feature registries. Not reproduced in 10+1 runs; confidence low-moderate.
+
+== RETAINED p1 GATES, p1 vs p2 ==
+(1) downhill / cycles: PASS. p1: 10,200 nodes (L0 40x40, L1 30x30, L2 30x30 x seeds 42069/12345/0), 6,924 land: cycles 0, uphill edges 0, key violations 0, unexpected sinks 0, walk-cap hits 0, max share error 0; 95 lakes (29 terminal), 13 promoted sinks, 856 splits, 68 raised nodes. p2 (rerun today, tests/hydro_gates gate1): 10,200 nodes, 6,924 land: cycles 0, uphill 0, key violations 0, seg violations 0, unexpected sinks 0, walk-cap hits 0, max share error 0; 95 lakes (29 terminal), 13 promoted sinks, 856 splits, 53 raised nodes; hydro primary == F9 down() on 6,203/6,203 all-fast-path nodes; Kahn consumed every window (kahn_unconsumed 0). Spawn-window network audit (map): L0 36 nodes/L1 72/L2 225, cycles 0, uphill 0, unexpected sinks 0.
+(2) determinism: PASS. 20,480 columns bit-identical forward / reversed / 4 threads / warm repeat (0 differing columns in each); golden 0x92e35d89808bcc00 (p1: 0x939e7ed9e810df2e, legitimately re-pinned). Estuary columns forward/reversed/4 threads: rivers_metrics estuary_columns_are_deterministic ok. No cross-platform claim.
+(3) efficiency: PASS (cited from NOTES step 5, not re-benched; single thread, BENCH_CPU on-CPU ns/col, 4 interleaved rounds, load 4-8): survey F9 median 5590 vs hydro 6110 (+9%, best round +1%; first round at load 7.8 was 7368), cold 512 F9 4470 vs 3990 (-11%), warm uncached F9 ~3970 vs 3235 (-18%), warm cached grid 7-8 ns. p1: +5.5% survey / +1.3% cold. Cap +30% PASS; the +15% explain-threshold is not exceeded (median +9%). Part of the cold/uncached advantage is F9 not getting the stream-window reuse (F9 untouched). Cache after survey 7,554,048 bytes per thread (step 2: 6.64 MB).
+(4) F9 untouched: PASS. FORMULA_VERSION 9, EXPECTED_PARAMS_HASH 0x458e18011b1a4b36, F9 grid hash 0xba6d54fa1dd9712a before and after a hydro pass, f9_untouched 2/2 green, lib 55/55, gate3 non-height field mismatches 0. Pumpkin keenis tests 23/0/10 (flake-full log). Hydro params hash now 0xc3b7b970bbd4f2e0 (p1 pin superseded).
+(5) outside-corridor: PASS. Corridor definition: a column is in the corridor iff river_level is set and river_distance < bank + 2, bank = 2.4 * river_half_width (lakes 1.6 * radius), where river_half_width is the half width the column REPORTS. That includes (a) the p2 estuary widening (L0 edges ending in sea, half width lerped up to min(3w, max(40, w)) over the last 12 w before the shoreline), (b) tributary capture connectors (taper to the parent's half width at the junction; the connector is a normal channel of its level, so its bank is part of the corridor), (c) junction areas (they are the union of the parent's and the connector's corridors), plus the mountain gully (columns with mountain > 0.04, which may change anywhere). A column outside the corridor with mountain <= 0.04 must be bit-identical to F9: unexplained columns = 0.
+   Gate-4 window (x,z in [-2048,2048) step 4, 1,048,576 columns, seed 42069): changed 683,068 (65.142%) = corridor 156,724 (14.946%) + gully-only 526,344 (50.196%), unexplained (changed, outside corridor, mountain <= 0.04) 0; non-height field differences 0. p1: changed 70.07% = corridor 23.10% + gully 46.97%, unexplained 0.
+   Changed-column fraction on S (every column): p1 0.3100 (5,203,256; corridor 2,288,512 + gully 2,914,744) -> p2 0.27698 (4,646,975; corridor 1,552,193 + gully 3,094,782); columns whose non-height F9 fields differ 0. Estuary check (rivers_metrics estuary_columns_stay_inside_the_corridor) differing-outside-corridor 0.
+   Delta hydro-F9 on S land: min -173.510 max +5.734 mean -1.1998 (p1: -20.0 / +7.816 / -0.7262). (The -173.5 minimum is a mountain gully/bank column, not in-channel: the in-channel L1 max is 76.762; the location was not separately examined.)
+(6) flux conservation / water levels / lakes: PASS. gate5a: 2,225 nodes with edges, 271 split nodes, max |sum(share) - 1| = 0. gate5b: 69,231 non-lake water columns, below 63: 0, min water y 89.31. gate5c: 98 lakes in the node windows, 2 lake components in the gate-4 window (L1 1, L2 1), 354 lake columns, non-flat columns 0, components without a matching lake level 0 (weak: only 2 components there). Spawn-window S has 0 lake columns; the lake crop comes from window (-1024,5120,2048), 7,974 lake columns (flatness there not separately gated).
+(7) artifacts: this file + PNGs exist. The world copy / tmp-rivers-p2 scratch dir is kept until the lead has inspected the PNGs, then deleted (status in the job report).
+
+== EXTRA WINDOWS (not gate windows; informational) ==
+ lake window x [-1024,1024) z [5120,7168), seed 42069: L0 wet 1.0000, L1 wet 110037/111447 = 0.9873; G7 6 edges, longest dry stretch 56.9 blocks, 1 dry stretch > 2 (92 dry samples; not analysed, possibly where the centre line enters the lake); G8 pairs > 2: 0, max 1.825 (L2 at x=-139 z=6612); G9 4 runs/145 blocks, 0 >= 64.
+ estuary window x [8900,10948) z [-600,1448): L0/L1 wet 1.0000/1.0000; G7 dry 0; G8 max 0.768; G9 4 runs / 153 blocks, 1 run >= 64 (99 blocks, 62 samples) -> would FAIL the G9 criterion if this were a gate window.
+ These two are findings: the G9/G7 gates are only gated on the three gate windows.
+
+== PNGs (evidence/, all seed 42069, 1 px/block, world x,z) ==
+rivers-p2-4096.png / rivers-p2-1024.png        full spawn window x[-3584,512) z[-512,3584) (1024 = 1/4 size); spawn (0,0) at pixel (3584,512)
+rivers-p2-diff-4096.png / rivers-p2-diff-1024.png  diff vs F9 over the same window
+rivers-p2-crop-junction.png  S, centre x=-3009 z=3418, crop x[-3265,-2753) z[3072,3584): captured tributary junction (150 candidate px)
+rivers-p2-crop-split.png     S, centre x=-1448 z=14, crop x[-1704,-1192) z[-242,270): split (L2 split water; 13,670 candidate px). No delta split reaches a shoreline in any window searched (see NOTES s3)
+rivers-p2-crop-step.png      S, largest water step 1.034 at x=-215 z=1243 (L2, x=-215/-214), crop x[-471,41) z[987,1499)
+rivers-p2-crop-mouth.png     window (8900,-600,2048), L0 mouth: shoreline x=9853 z=398 (width 63 vs 28 upstream, ratio 2.250); crop centre x=9649 z=480, crop x[9393,9905) z[224,736). Source: estuary window since S has no L0 shoreline (S "mouth" crop would be an L1/L2 river end)
+rivers-p2-est-512.png        quarter-size overview of that estuary window (x[8900,10948) z[-600,1448))
+rivers-p2-est-crop-step.png  estuary window step crop, largest step 0.768 at x=9679 z=620, crop x[9423,9935) z[364,876)
+rivers-p2-crop-lake.png      window (-1024,5120,2048), lake centre x=-338 z=5788 (7,466 lake px), crop x[-594,-82) z[5532,6044); S has no lake
+rivers-p2-lake-512.png       quarter-size overview of the lake window (x[-1024,1024) z[5120,7168))
+
+== RAW TOOL OUTPUT: spawn window (river_map --tag p2) ==
+rivers p2 proof: world_seed=42069 (level.dat seed verified separately), threads=4
+window: x in [-3584, 512), z in [-512, 3584), 4096x4096, 1 px/block, spawn (0,0) at pixel (3584, 512)
+columns: 16777216
+land columns (F9 height >= 63): 15095244
+sea columns: 1681972
+water columns: 704800
+water columns on F9 sea (expect 0): 0
+fraction of land with water: 0.04669
+water columns by level: L0=57602 L1=188864 L2=458334
+lake columns: 0
+split columns: 22294
+changed columns (hydro height bits != F9): 4646975
+  corridor (river_level set and river_distance < bank + 2; bank = 2.4*half_width, lakes 1.6*radius): 1552193
+  gully (otherwise): 3094782
+columns whose non-height F9 fields differ (expect 0): 0
+delta hydro-F9 over changed columns: n=4646975 min=-173.510 max=5.734 mean=-3.8974 p1=-19.995 p5=-16.738 p50=-1.499 p95=0.482 p99=1.209 mean_abs=4.0329
+delta hydro-F9 over all land columns: n=15095244 min=-173.510 max=5.734 mean=-1.1998 p1=-18.367 p5=-7.817 p50=0.000 p95=0.000 p99=0.628 mean_abs=1.2415
+(percentiles: nearest rank, index round((n-1)*p) of the sorted values)
+water columns with height >= water (must be 0): 0
+non-lake water columns with water < 63 (must be 0): 0
+4-neighbour water pairs: 1359741; water steps > 2 (|water diff| > 2 blocks): 0; max step: 1.034
+perched columns (land, channel step ran): in-channel 724 of 705524, in-bank 10638 of 954710
+p2 max trench 76.762 at world x=-792 z=3491: level=1 flux=1.461 distance=3.980 half_width=7.636 perched=false lake=false; h_pre=649.063 water=574.437
+p2 perch L0: in-channel 0 of 57602 perched, in-bank 0 of 79258 perched
+p2 perch L1: in-channel 375 of 189239 perched, in-bank 6439 of 260991 perched
+p2 perch L2: in-channel 349 of 458683 perched, in-bank 4199 of 614461 perched
+p2 L0 trench (F9 h - hydro h, in-channel non-lake land): n=57602 (> 10: 7920, > 30: 0) max=15.982 p99=13.753 p50=2.591; ponding (W - h_pre where h_pre < W - depth, wet in-channel): n=0 max=0.000 p99=0.000 p50=0.000
+p2 L1 trench (F9 h - hydro h, in-channel non-lake land): n=189239 (> 10: 19084, > 30: 7895) max=76.762 p99=49.040 p50=2.416; ponding (W - h_pre where h_pre < W - depth, wet in-channel): n=1510 max=4.830 p99=4.520 p50=3.214
+p2 changed fraction of columns: 0.27698; profile unwarp fallbacks (main thread only): 0
+delta over land columns raised (>0): n=608342 min=0.000 max=5.734 mean=0.5177 p1=0.005 p5=0.029 p50=0.390 p95=1.522 p99=3.070 mean_abs=0.5177
+delta over land columns cut (<0): n=4038633 min=-173.510 max=-0.000 mean=-4.5624 p1=-21.523 p5=-17.357 p50=-2.145 p95=-0.008 p99=-0.000 mean_abs=4.5624
+max raise 5.734 at world x=-476 z=2271: hydro h=296.827 f9 h=291.093 water=NaN; level=2 flux=3.854 distance=10.943 half_width=10.652 perched=false lake=false
+largest water step 1.034: A world x=-215 z=1243 water=157.143 h=156.240 [level=2 flux=2.103 distance=7.865 half_width=8.601 perched=false lake=false]; B world x=-214 z=1243 water=158.176 h=156.896 [level=2 flux=2.099 distance=7.402 half_width=8.595 perched=false lake=false]
+-- phase 2 gate metrics (trace step 1 block(s)) --
+traced edges (active primary+split, reaching the window, incl. out-of-window parts): L0=7 L1=23 L2=72; points L0=21120 L1=24680 L2=32337; unwarp failures 0
+G6 wet (level, non-lake, distance < half_width, F9 height >= 63):
+  L0: columns 57602, with water 57602, fraction 1.0000
+  L1: columns 189239, with water 188864, fraction 0.9980
+  water columns with river_level in {0,1}: 246466; by level L0=57602 L1=188864 L2=458334
+  p1 checks (all must be 0): height>=water 0, non-lake water<63 0, water on F9 sea 0; levee 0 (not perched: 0, raised by the bank step: 0)
+G7 continuity (traced L0+L1 edges, in-window samples ~1 block apart): edges 21, samples 18920, centre-line length 19847 blocks, longest dry stretch 0.0, dry stretches > 2 blocks 0, dry samples 0
+  W monotonicity: pairs with W[k+1] > W[k]: 0, max violation 0.0000; node continuity: 13 edge->primary pairs, max |dW| 0.0000, > 0.5: 0
+G8 steps: 4-neighbour water pairs 1359741, |dW| > 2: 0, max 1.034; primary (L0/L1, non-lake, non-split) pairs 429063 (> 2: 0) max 0.992; split-involved pairs 43035 (> 2: 0) max 0.324; primary same-level pairs > 1: 0, max 0.992
+G8 primary pairs > 2 by levels (L0-L0, L0-L1, L1-L1): [0, 0, 0]; largest primary step at window offset (x 2604, z 4029) levels (1, 1)
+G8 junctions (drawn captured L1/L2 edges, end point J in window; 12 junction edges in all): 9, failures 0 (|W_trib - W_parent| > 1: 0, no parent water column within 2 blocks of J: 0), max diff 0.000
+G9 parallel creeks (L1/L2 samples with parent d < bank): runs 10 (173 blocks); runs >= 64 blocks: 0, parallel-creek blocks in them 0 (0 samples)
+G10 estuaries: L0 edges to sea 4, mouths (shoreline in window) 0; surface: max centre-line step 0.000, mouths with step > 1: 0, last-land water - 63 max 0.000; open: dry centre-line columns 0 (0 mouths)
+  width ratio (last land / 8 hw upstream, river-water columns): n 0, median 0.000, min 0.000, < 1.5: 0, skipped 0; mouths narrowing toward the sea: 0
+step crop: centre x=-215 z=1243, crop x [-471, 41) z [987, 1499)
+crops (512x512 1:1 of the 4096 relief; centre = chosen pixel as world x,z; crop origin clamped to window):
+  junction: centre x=-3009 z=3418 (candidate pixels in crop: 150), crop x [-3265, -2753) z [3072, 3584)
+  mouth: centre x=-890 z=-22 (candidate pixels in crop: 233), crop x [-1146, -634) z [-278, 234)
+  lake: centre x=-888 z=764 (candidate pixels in crop: 35996), crop x [-1144, -632) z [508, 1020) [NONE in window; fallback: any water]
+  split: centre x=-1448 z=14 (candidate pixels in crop: 13670), crop x [-1704, -1192) z [-242, 270)
+network audit windows (node coords in warped, origin-offset field space; origin (34816, -2048); window columns mapped to field space, then floor(/spacing) +-2 cells margin for warp):
+L0: spacing 3000 nodes i 8..=13 j -3..=2: nodes=36 sea=11 land=25 lakes=0 terminal_lakes=0 promoted_sinks=0 unexpected_sinks=0 splits=4 cycles=0 uphill_edges=0 key_violations=0 seg_violations=0 walk_cap_hits=0 raised_nodes=0
+L0 longest river (primary edges, sum of segment lengths in field-space blocks, from any window node, path may leave window, cap 500 hops): 12269 blocks, 3 hops, from node (8, 2) to node (8, 5), ends at sea
+L1: spacing 1150 nodes i 25..=32 j -5..=3: nodes=72 sea=24 land=48 lakes=2 terminal_lakes=1 promoted_sinks=0 unexpected_sinks=0 splits=9 cycles=0 uphill_edges=0 key_violations=0 seg_violations=0 walk_cap_hits=0 raised_nodes=1
+L1 longest river (primary edges, sum of segment lengths in field-space blocks, from any window node, path may leave window, cap 500 hops): 7882 blocks, 6 hops, from node (32, 3) to node (34, 7), ends at sea
+L2: spacing 400 nodes i 76..=90 j -9..=5: nodes=225 sea=63 land=162 lakes=0 terminal_lakes=0 promoted_sinks=0 unexpected_sinks=0 splits=0 cycles=0 uphill_edges=0 key_violations=0 seg_violations=0 walk_cap_hits=0 raised_nodes=0
+L2 longest river (primary edges, sum of segment lengths in field-space blocks, from any window node, path may leave window, cap 500 hops): 5536 blocks, 11 hops, from node (86, 4) to node (77, -1), ends at sea
+runtime: scan 36.6 s, trace 0.8 s, metrics 0.2 s, images 5.6 s, network 0.0 s, total 44.2 s
+
+== RAW TOOL OUTPUT: estuary window 8900,-600,2048 ==
+rivers p2est proof: world_seed=42069 (level.dat seed verified separately), threads=4
+window: x in [8900, 10948), z in [-600, 1448), 2048x2048, 1 px/block, spawn (0,0) at pixel (-8900, 600)
+columns: 4194304
+land columns (F9 height >= 63): 2388265
+sea columns: 1806039
+water columns: 174331
+water columns on F9 sea (expect 0): 0
+fraction of land with water: 0.07299
+water columns by level: L0=27843 L1=29371 L2=117117
+lake columns: 0
+split columns: 0
+changed columns (hydro height bits != F9): 383431
+  corridor (river_level set and river_distance < bank + 2; bank = 2.4*half_width, lakes 1.6*radius): 383431
+  gully (otherwise): 0
+columns whose non-height F9 fields differ (expect 0): 0
+delta hydro-F9 over changed columns: n=383431 min=-13.727 max=5.693 mean=-1.2389 p1=-11.370 p5=-4.805 p50=-0.256 p95=0.948 p99=1.728 mean_abs=1.6486
+delta hydro-F9 over all land columns: n=2388265 min=-13.727 max=5.693 mean=-0.1989 p1=-4.233 p5=-2.105 p50=0.000 p95=0.172 p99=0.834 mean_abs=0.2647
+(percentiles: nearest rank, index round((n-1)*p) of the sorted values)
+water columns with height >= water (must be 0): 0
+non-lake water columns with water < 63 (must be 0): 0
+4-neighbour water pairs: 337099; water steps > 2 (|water diff| > 2 blocks): 0; max step: 0.768
+perched columns (land, channel step ran): in-channel 0 of 174331, in-bank 564 of 237699
+p2 max trench 13.727 at world x=9614 z=1115: level=1 flux=1.325 distance=0.674 half_width=7.404 perched=false lake=false; h_pre=123.076 water=111.908
+p2 perch L0: in-channel 0 of 27843 perched, in-bank 564 of 39190 perched
+p2 perch L1: in-channel 0 of 29371 perched, in-bank 0 of 40840 perched
+p2 perch L2: in-channel 0 of 117117 perched, in-bank 0 of 157669 perched
+p2 L0 trench (F9 h - hydro h, in-channel non-lake land): n=27843 (> 10: 0, > 30: 0) max=5.244 p99=4.925 p50=2.029; ponding (W - h_pre where h_pre < W - depth, wet in-channel): n=225 max=4.415 p99=4.346 p50=3.187
+p2 L1 trench (F9 h - hydro h, in-channel non-lake land): n=29371 (> 10: 6038, > 30: 0) max=13.727 p99=13.424 p50=2.766; ponding (W - h_pre where h_pre < W - depth, wet in-channel): n=0 max=0.000 p99=0.000 p50=0.000
+p2 changed fraction of columns: 0.09142; profile unwarp fallbacks (main thread only): 0
+delta over land columns raised (>0): n=157626 min=0.000 max=5.693 mean=0.4982 p1=0.005 p5=0.028 p50=0.388 p95=1.460 p99=2.069 mean_abs=0.4982
+delta over land columns cut (<0): n=225805 min=-13.727 max=-0.000 mean=-2.4516 p1=-12.293 p5=-7.693 p50=-2.230 p95=-0.000 p99=-0.000 mean_abs=2.4516
+max raise 5.693 at world x=10759 z=89: hydro h=68.771 f9 h=63.078 water=NaN; level=0 flux=1.570 distance=31.308 half_width=21.982 perched=false lake=false
+largest water step 0.768: A world x=9679 z=620 water=73.721 h=70.581 [level=2 flux=3.528 distance=1.380 half_width=10.313 perched=false lake=false]; B world x=9679 z=621 water=74.489 h=71.443 [level=2 flux=3.527 distance=2.232 half_width=10.312 perched=false lake=false]
+-- phase 2 gate metrics (trace step 1 block(s)) --
+traced edges (active primary+split, reaching the window, incl. out-of-window parts): L0=2 L1=5 L2=19; points L0=4919 L1=6766 L2=7852; unwarp failures 0
+G6 wet (level, non-lake, distance < half_width, F9 height >= 63):
+  L0: columns 27843, with water 27843, fraction 1.0000
+  L1: columns 29371, with water 29371, fraction 1.0000
+  water columns with river_level in {0,1}: 57214; by level L0=27843 L1=29371 L2=117117
+  p1 checks (all must be 0): height>=water 0, non-lake water<63 0, water on F9 sea 0; levee 0 (not perched: 0, raised by the bank step: 0)
+G7 continuity (traced L0+L1 edges, in-window samples ~1 block apart): edges 5, samples 5554, centre-line length 5917 blocks, longest dry stretch 0.0, dry stretches > 2 blocks 0, dry samples 0
+  W monotonicity: pairs with W[k+1] > W[k]: 0, max violation 0.0000; node continuity: 1 edge->primary pairs, max |dW| 0.0000, > 0.5: 0
+G8 steps: 4-neighbour water pairs 337099, |dW| > 2: 0, max 0.768; primary (L0/L1, non-lake, non-split) pairs 109850 (> 2: 0) max 0.548; split-involved pairs 0 (> 2: 0) max 0.000; primary same-level pairs > 1: 0, max 0.548
+G8 primary pairs > 2 by levels (L0-L0, L0-L1, L1-L1): [0, 0, 0]; largest primary step at window offset (x 970, z 1266) levels (1, 1)
+G8 junctions (drawn captured L1/L2 edges, end point J in window; 5 junction edges in all): 4, failures 0 (|W_trib - W_parent| > 1: 0, no parent water column within 2 blocks of J: 0), max diff 0.000
+G9 parallel creeks (L1/L2 samples with parent d < bank): runs 4 (153 blocks); runs >= 64 blocks: 1, parallel-creek blocks in them 99 (62 samples)
+G10 estuaries: L0 edges to sea 2, mouths (shoreline in window) 2; surface: max centre-line step 0.889, mouths with step > 1: 0, last-land water - 63 max 0.889; open: dry centre-line columns 0 (0 mouths)
+  width ratio (last land / 8 hw upstream, river-water columns): n 2, median 1.742, min 1.742, < 1.5: 0, skipped 0; mouths narrowing toward the sea: 0
+  mouth 0: shoreline (x 9853, z 398) hw 7.45: width 63 vs 28 upstream, ratio 2.250, max step 0.070, dry 0, last-land water - 63 0.068, narrows false
+  mouth 1: shoreline (x 10723, z 97) hw 7.83: width 54 vs 31 upstream, ratio 1.742, max step 0.889, dry 0, last-land water - 63 0.889, narrows false
+step crop: centre x=9679 z=620, crop x [9423, 9935) z [364, 876)
+crops (512x512 1:1 of the 4096 relief; centre = chosen pixel as world x,z; crop origin clamped to window):
+  junction: centre x=10814 z=895 (candidate pixels in crop: 166), crop x [10436, 10948) z [639, 1151)
+  mouth: centre x=9649 z=480 (candidate pixels in crop: 456), crop x [9393, 9905) z [224, 736)
+  lake: centre x=10700 z=1192 (candidate pixels in crop: 38721), crop x [10436, 10948) z [936, 1448) [NONE in window; fallback: any water]
+  split: centre x=10387 z=432 (candidate pixels in crop: 27687), crop x [10131, 10643) z [176, 688) [NONE in window; fallback: any L2 river water]
+network audit windows (node coords in warped, origin-offset field space; origin (34816, -2048); window columns mapped to field space, then floor(/spacing) +-2 cells margin for warp):
+L0: spacing 3000 nodes i 12..=17 j -3..=1: nodes=30 sea=15 land=15 lakes=0 terminal_lakes=0 promoted_sinks=0 unexpected_sinks=0 splits=1 cycles=0 uphill_edges=0 key_violations=0 seg_violations=0 walk_cap_hits=0 raised_nodes=0
+L0 longest river (primary edges, sum of segment lengths in field-space blocks, from any window node, path may leave window, cap 500 hops): 12711 blocks, 4 hops, from node (15, 1) to node (12, 3), ends at sea
+L1: spacing 1150 nodes i 36..=41 j -5..=1: nodes=42 sea=21 land=21 lakes=0 terminal_lakes=0 promoted_sinks=0 unexpected_sinks=0 splits=5 cycles=0 uphill_edges=0 key_violations=0 seg_violations=0 walk_cap_hits=0 raised_nodes=0
+L1 longest river (primary edges, sum of segment lengths in field-space blocks, from any window node, path may leave window, cap 500 hops): 5640 blocks, 5 hops, from node (38, 0) to node (35, -2), ends at sea
+L2: spacing 400 nodes i 107..=116 j -9..=0: nodes=100 sea=46 land=54 lakes=0 terminal_lakes=0 promoted_sinks=0 unexpected_sinks=0 splits=0 cycles=0 uphill_edges=0 key_violations=0 seg_violations=0 walk_cap_hits=0 raised_nodes=0
+L2 longest river (primary edges, sum of segment lengths in field-space blocks, from any window node, path may leave window, cap 500 hops): 4661 blocks, 11 hops, from node (109, 0) to node (100, -3), ends at sea
+runtime: scan 8.8 s, trace 0.2 s, metrics 0.0 s, images 0.7 s, network 0.0 s, total 9.8 s
+
+== RAW TOOL OUTPUT: lake window -1024,5120,2048 ==
+rivers p2lake proof: world_seed=42069 (level.dat seed verified separately), threads=4
+window: x in [-1024, 1024), z in [5120, 7168), 2048x2048, 1 px/block, spawn (0,0) at pixel (1024, -5120)
+columns: 4194304
+land columns (F9 height >= 63): 4194304
+sea columns: 0
+water columns: 302334
+water columns on F9 sea (expect 0): 0
+fraction of land with water: 0.07208
+water columns by level: L0=2582 L1=116801 L2=182951
+lake columns: 7974
+split columns: 0
+changed columns (hydro height bits != F9): 1970039
+  corridor (river_level set and river_distance < bank + 2; bank = 2.4*half_width, lakes 1.6*radius): 652025
+  gully (otherwise): 1318014
+columns whose non-height F9 fields differ (expect 0): 0
+delta hydro-F9 over changed columns: n=1970039 min=-277.771 max=6.582 mean=-5.1977 p1=-99.035 p5=-17.074 p50=-1.329 p95=0.789 p99=3.883 mean_abs=5.4823
+delta hydro-F9 over all land columns: n=4194304 min=-277.771 max=6.582 mean=-2.4413 p1=-19.960 p5=-11.452 p50=0.000 p95=0.096 p99=2.189 mean_abs=2.5750
+(percentiles: nearest rank, index round((n-1)*p) of the sorted values)
+water columns with height >= water (must be 0): 0
+non-lake water columns with water < 63 (must be 0): 0
+4-neighbour water pairs: 587177; water steps > 2 (|water diff| > 2 blocks): 0; max step: 1.825
+perched columns (land, channel step ran): in-channel 14168 of 316503, in-bank 27135 of 422573
+p2 max trench 140.836 at world x=344 z=6934: level=1 flux=3.223 distance=4.222 half_width=9.981 perched=false lake=false; h_pre=579.476 water=441.478
+p2 perch L0: in-channel 0 of 2582 perched, in-bank 0 of 3787 perched
+p2 perch L1: in-channel 1666 of 118467 perched, in-bank 2466 of 155556 perched
+p2 perch L2: in-channel 12502 of 195454 perched, in-bank 24669 of 263230 perched
+p2 L0 trench (F9 h - hydro h, in-channel non-lake land): n=2582 (> 10: 1971, > 30: 0) max=27.967 p99=27.476 p50=17.553; ponding (W - h_pre where h_pre < W - depth, wet in-channel): n=0 max=0.000 p99=0.000 p50=0.000
+p2 L1 trench (F9 h - hydro h, in-channel non-lake land): n=111447 (> 10: 13876, > 30: 6668) max=140.836 p99=138.667 p50=2.691; ponding (W - h_pre where h_pre < W - depth, wet in-channel): n=13909 max=6.054 p99=5.951 p50=5.228
+p2 changed fraction of columns: 0.46969; profile unwarp fallbacks (main thread only): 0
+delta over land columns raised (>0): n=234056 min=0.000 max=6.582 mean=1.1979 p1=0.007 p5=0.042 p50=0.604 p95=4.763 p99=5.723 mean_abs=1.1979
+delta over land columns cut (<0): n=1735983 min=-277.771 max=-0.000 mean=-6.0600 p1=-112.932 p5=-17.715 p50=-1.913 p95=-0.009 p99=-0.000 mean_abs=6.0600
+max raise 6.582 at world x=-292 z=5854: hydro h=253.235 f9 h=246.654 water=NaN; level=1 flux=8.635 distance=61.040 half_width=60.000 perched=false lake=true
+largest water step 1.825: A world x=-139 z=6612 water=397.253 h=397.178 [level=2 flux=4.320 distance=10.989 half_width=11.113 perched=false lake=false]; B world x=-139 z=6613 water=399.078 h=399.039 [level=2 flux=4.315 distance=11.046 half_width=11.109 perched=false lake=false]
+-- phase 2 gate metrics (trace step 1 block(s)) --
+traced edges (active primary+split, reaching the window, incl. out-of-window parts): L0=1 L1=11 L2=35; points L0=4549 L1=12147 L2=14092; unwarp failures 0
+G6 wet (level, non-lake, distance < half_width, F9 height >= 63):
+  L0: columns 2582, with water 2582, fraction 1.0000
+  L1: columns 111447, with water 110037, fraction 0.9873
+  water columns with river_level in {0,1}: 119383; by level L0=2582 L1=116801 L2=182951
+  p1 checks (all must be 0): height>=water 0, non-lake water<63 0, water on F9 sea 0; levee 0 (not perched: 0, raised by the bank step: 0)
+G7 continuity (traced L0+L1 edges, in-window samples ~1 block apart): edges 6, samples 4564, centre-line length 4586 blocks, longest dry stretch 56.9, dry stretches > 2 blocks 1, dry samples 92
+  W monotonicity: pairs with W[k+1] > W[k]: 0, max violation 0.0000; node continuity: 6 edge->primary pairs, max |dW| 0.0000, > 0.5: 0
+G8 steps: 4-neighbour water pairs 587177, |dW| > 2: 0, max 1.825; primary (L0/L1, non-lake, non-split) pairs 219266 (> 2: 0) max 0.976; split-involved pairs 0 (> 2: 0) max 0.000; primary same-level pairs > 1: 0, max 0.976
+G8 primary pairs > 2 by levels (L0-L0, L0-L1, L1-L1): [0, 0, 0]; largest primary step at window offset (x 1436, z 1931) levels (1, 1)
+G8 junctions (drawn captured L1/L2 edges, end point J in window; 4 junction edges in all): 4, failures 0 (|W_trib - W_parent| > 1: 0, no parent water column within 2 blocks of J: 0), max diff 0.000
+G9 parallel creeks (L1/L2 samples with parent d < bank): runs 4 (145 blocks); runs >= 64 blocks: 0, parallel-creek blocks in them 0 (0 samples)
+G10 estuaries: L0 edges to sea 0, mouths (shoreline in window) 0; surface: max centre-line step 0.000, mouths with step > 1: 0, last-land water - 63 max 0.000; open: dry centre-line columns 0 (0 mouths)
+  width ratio (last land / 8 hw upstream, river-water columns): n 0, median 0.000, min 0.000, < 1.5: 0, skipped 0; mouths narrowing toward the sea: 0
+step crop: centre x=-139 z=6612, crop x [-395, 117) z [6356, 6868)
+crops (512x512 1:1 of the 4096 relief; centre = chosen pixel as world x,z; crop origin clamped to window):
+  junction: centre x=-7 z=6125 (candidate pixels in crop: 38860), crop x [-263, 249) z [5869, 6381) [NONE in window; fallback: any L1/L2 river water]
+  mouth: centre x=-7 z=6125 (candidate pixels in crop: 38860), crop x [-263, 249) z [5869, 6381) [NONE in window; fallback: any river water]
+  lake: centre x=-338 z=5788 (candidate pixels in crop: 7466), crop x [-594, -82) z [5532, 6044)
+  split: centre x=-535 z=5120 (candidate pixels in crop: 34150), crop x [-791, -279) z [5120, 5632) [NONE in window; fallback: any L2 river water]
+network audit windows (node coords in warped, origin-offset field space; origin (34816, -2048); window columns mapped to field space, then floor(/spacing) +-2 cells margin for warp):
+L0: spacing 3000 nodes i 9..=13 j -1..=3: nodes=25 sea=4 land=21 lakes=2 terminal_lakes=0 promoted_sinks=1 unexpected_sinks=0 splits=2 cycles=0 uphill_edges=0 key_violations=0 seg_violations=0 walk_cap_hits=0 raised_nodes=1
+L0 longest river (primary edges, sum of segment lengths in field-space blocks, from any window node, path may leave window, cap 500 hops): 10166 blocks, 4 hops, from node (9, 2) to node (8, -1), ends at sea
+L1: spacing 1150 nodes i 27..=33 j 0..=6: nodes=49 sea=0 land=49 lakes=2 terminal_lakes=1 promoted_sinks=0 unexpected_sinks=0 splits=0 cycles=0 uphill_edges=0 key_violations=0 seg_violations=0 walk_cap_hits=0 raised_nodes=1
+L1 longest river (primary edges, sum of segment lengths in field-space blocks, from any window node, path may leave window, cap 500 hops): 8067 blocks, 6 hops, from node (31, 4) to node (34, 7), ends at sea
+L2: spacing 400 nodes i 82..=91 j 5..=14: nodes=100 sea=0 land=100 lakes=5 terminal_lakes=3 promoted_sinks=1 unexpected_sinks=0 splits=0 cycles=0 uphill_edges=0 key_violations=0 seg_violations=0 walk_cap_hits=0 raised_nodes=0
+L2 longest river (primary edges, sum of segment lengths in field-space blocks, from any window node, path may leave window, cap 500 hops): 5720 blocks, 14 hops, from node (82, 12) to node (80, 25), ends at lake
+runtime: scan 8.9 s, trace 0.3 s, metrics 0.0 s, images 1.2 s, network 0.0 s, total 10.6 s

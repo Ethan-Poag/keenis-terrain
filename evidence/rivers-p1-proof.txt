@@ -1,0 +1,48 @@
+rivers p1 proof: world_seed=42069 (level.dat seed verified separately), threads=4
+window: x in [-3584, 512), z in [-512, 3584), 4096x4096, 1 px/block, spawn (0,0) at pixel (3584, 512)
+columns: 16777216
+land columns (F9 height >= 63): 15095244
+sea columns: 1681972
+water columns: 498106
+water columns on F9 sea (expect 0): 0
+fraction of land with water: 0.03300
+water columns by level: L0=10698 L1=32654 L2=454754
+lake columns: 0
+split columns: 1310
+changed columns (hydro height bits != F9): 5203256
+  corridor (river_level set and river_distance < bank + 2; bank = 2.4*half_width, lakes 1.6*radius): 2288512
+  gully (otherwise): 2914744
+columns whose non-height F9 fields differ (expect 0): 0
+delta hydro-F9 over changed columns: n=5203256 min=-20.000 max=7.816 mean=-2.1068 p1=-19.081 p5=-13.210 p50=-0.201 p95=1.385 p99=4.203 mean_abs=2.4901
+delta hydro-F9 over all land columns: n=15095244 min=-20.000 max=7.816 mean=-0.7262 p1=-16.396 p5=-5.176 p50=0.000 p95=0.018 p99=2.471 mean_abs=0.8583
+(percentiles: nearest rank, index round((n-1)*p) of the sorted values)
+water columns with height >= water (must be 0): 0
+non-lake water columns with water < 63 (must be 0): 0
+4-neighbour water pairs: 962233; water steps > 2 (|water diff| > 2 blocks): 247; max step: 4.666
+perched columns (land, channel step ran): in-channel 512971 of 1011077, in-bank 659529 of 1297775
+delta over land columns raised (>0): n=1307504 min=0.000 max=7.816 mean=0.7627 p1=0.000 p5=0.000 p50=0.062 p95=3.901 p99=5.567 mean_abs=0.7627
+delta over land columns cut (<0): n=3895752 min=-20.000 max=-0.000 mean=-3.0699 p1=-19.416 p5=-15.147 p50=-0.928 p95=-0.001 p99=-0.000 mean_abs=3.0699
+max raise 7.816 at world x=-2976 z=3470: hydro h=126.230 f9 h=118.414 water=NaN; level=2 flux=19.227 distance=12.420 half_width=12.000 perched=false lake=false
+largest water step 4.666: A world x=-3312 z=1385 water=73.472 h=71.451 [level=2 flux=3.035 distance=5.728 half_width=9.769 perched=false lake=false]; B world x=-3311 z=1385 water=78.138 h=73.452 [level=2 flux=1.688 distance=4.308 half_width=7.998 perched=false lake=false]
+step crop: centre x=-3312 z=1385, crop x [-3568, -3056) z [1129, 1641)
+crops (512x512 1:1 of the 4096 relief; centre = chosen pixel as world x,z; crop origin clamped to window):
+  junction: centre x=-2306 z=3496 (candidate pixels in crop: 29218), crop x [-2562, -2050) z [3072, 3584) [NONE in window; fallback: any L1/L2 river water]
+  mouth: centre x=-2558 z=-104 (candidate pixels in crop: 250), crop x [-2814, -2302) z [-360, 152)
+  lake: centre x=-2306 z=3496 (candidate pixels in crop: 29218), crop x [-2562, -2050) z [3072, 3584) [NONE in window; fallback: any water]
+  split: centre x=-2496 z=18 (candidate pixels in crop: 982), crop x [-2752, -2240) z [-238, 274)
+network audit windows (node coords in warped, origin-offset field space; origin (34816, -2048); window columns mapped to field space, then floor(/spacing) +-2 cells margin for warp):
+L0: spacing 3000 nodes i 8..=13 j -3..=2: nodes=36 sea=11 land=25 lakes=0 terminal_lakes=0 promoted_sinks=0 unexpected_sinks=0 splits=4 cycles=0 uphill_edges=0 key_violations=0 seg_violations=0 walk_cap_hits=0 raised_nodes=0
+L0 longest river (primary edges, sum of segment lengths in field-space blocks, from any window node, path may leave window, cap 500 hops): 12269 blocks, 3 hops, from node (8, 2) to node (8, 5), ends at sea
+L1: spacing 1150 nodes i 25..=32 j -5..=3: nodes=72 sea=24 land=48 lakes=2 terminal_lakes=1 promoted_sinks=0 unexpected_sinks=0 splits=9 cycles=0 uphill_edges=0 key_violations=0 seg_violations=0 walk_cap_hits=0 raised_nodes=1
+L1 longest river (primary edges, sum of segment lengths in field-space blocks, from any window node, path may leave window, cap 500 hops): 7882 blocks, 6 hops, from node (32, 3) to node (34, 7), ends at sea
+L2: spacing 400 nodes i 76..=90 j -9..=5: nodes=225 sea=63 land=162 lakes=0 terminal_lakes=0 promoted_sinks=0 unexpected_sinks=0 splits=0 cycles=0 uphill_edges=0 key_violations=0 seg_violations=0 walk_cap_hits=0 raised_nodes=0
+L2 longest river (primary edges, sum of segment lengths in field-space blocks, from any window node, path may leave window, cap 500 hops): 5536 blocks, 11 hops, from node (86, 4) to node (77, -1), ends at sea
+runtime: scan 52.7 s, images 2.9 s, network 0.0 s, total 56.1 s
+
+== gate summary (2026-11-25; phase 1) ==
+seed for this map: world seed 42069 from the world copy's level.dat (verified, copy deleted afterwards), terrain keyed with seeds::terrain_seed(42069) as the server does.
+gate1 downhill/cycles: 10,200 nodes (L0 40x40, L1 30x30, L2 30x30 x seeds 42069/12345/0), 6,924 land: cycles 0, key violations 0, uphill water edges 0, segment wa<wb 0, unexpected sinks 0, walk-cap hits 0, max share error 0; Kahn topo sort consumed every window. 95 lakes (29 terminal), 13 promoted sinks, 856 splits, 68 raised (ponded) nodes; hydro primary == F9 down() on 6,203/6,203 all-fast-path nodes.
+gate2 determinism: 20,480 columns bit-identical forward / reversed / 4 threads / warm repeat; HYDRO_GOLDEN_HASH 0x939e7ed9e810df2e pinned. Cross-platform (Windows/macOS): pin written, NOT verified on those platforms.
+gate3 F9 untouched: params hash 0x458e18011b1a4b36, FORMULA_VERSION 9, F9 grid hash 0xba6d54fa1dd9712a before and after (also after a hydro pass on the same thread), all crate goldens green; Pumpkin `cargo test -p pumpkin-world --release --lib keenis`: 23 passed / 0 failed / 10 ignored on 3 of 4 runs (first full run after a fresh build: 8/15/10, fixture "the keenis pack must build an overworld", not reproduced in 3 reruns, cause unknown).
+gate4 outside corridor (4096x4096 step 4 around spawn, 1,048,576 cols): changed 70.07% = corridor 23.10% + gully-only 46.97% (window is 68% mountain>0.04); unexplained changes 0.
+efficiency (ns/col, best of 9 under load 5-8 / step-2b clean run): warm int grid F9 33.1 vs hydro 8.7 (-74%); warm +0.5 grid 4345 vs 4528 (+4.2%) / +5.4%; 16 km survey 6006 vs 6312 (+5.1%) / +5.5%; cold 512 4873 vs 5193 (+6.6%) / +1.3%. Cap +30%: PASS. Target +5%: borderline (+1..+7%). Hydro caches after survey 3.57 MB + 4.5 MiB H_COLS array.

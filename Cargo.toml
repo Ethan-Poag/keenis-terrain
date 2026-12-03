@@ -1,0 +1,30 @@
+[package]
+name = "keenis-terrain"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+description = "Shared Keenis terrain formula, climate math, surface model, and snow-tier contract for Pumpkin and Keenis Client"
+
+[dependencies]
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"], optional = true }
+
+[features]
+default = []
+# Client-only 6-kind heuristic fallback classifier (TopBlock, BiomeKind, classify, ground_class).
+client-surface = []
+serde = ["dep:serde"]
+# Exposes the hydro network audit API (NetworkAudit, network_edges, lake_nodes) outside unit tests.
+test-support = []
+
+[dev-dependencies]
+png = "0.18"
+
+[[example]]
+name = "river_map"
+required-features = ["test-support"]
+
+[[example]]
+name = "bench"
+required-features = ["test-support"]
