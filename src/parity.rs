@@ -13,16 +13,21 @@ use crate::blocks::{Biome, Block};
 use crate::hash::{NOISE_SCALE, det_sin};
 use crate::seaweed::weed_params;
 use crate::seaweed::{SALT_KELP, SALT_KELP_HEIGHT, SALT_SEAGRASS, SALT_TALL, SALT_WEED_PATCH};
+use crate::snow_band as sb;
 use crate::strata::{CORE, COVER, STRATA};
 use crate::surface_rules as sr;
 use crate::trees::{MAX_TREE_SLOPE, NARROW_MAX_WIDTH, TREE_GRID, TreeKind, biome_mix};
 
 /// Version of the parity rules (surface rules, strata, seaweed, trees). Bump on any change.
-pub const PARITY_VERSION: u32 = 1;
+/// 2 = eroded-slope snow band + continuous lowland-to-mountain cliff rock strata + jittered bands.
+/// 3 = aspect-based snowlines, wind-scoured ridges, concave gully/cirque snow accumulation,
+///     alpine meadow->tundra->scree->cliff transitions, forest floor variation, river gravel/cobble bars.
+/// 4 = Swarm v17 Phase 1 surface realism, multiscale snow, concave talus, coastal/delta polish.
+pub const PARITY_VERSION: u32 = 5;
 
-/// [`parity_hash`] at [`PARITY_VERSION`] 1. Changing any parity rule must be a conscious act
+/// [`parity_hash`] at [`PARITY_VERSION`] 4. Changing any parity rule must be a conscious act
 /// that changes this.
-pub const EXPECTED_PARITY_HASH: u64 = 0x09db_fca9_88fb_4f3d;
+pub const EXPECTED_PARITY_HASH: u64 = 0xdc33_219d_50ba_f452;
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -111,8 +116,38 @@ pub fn parity_hash() -> u64 {
     }
     h.f32(sr::FIELD_FACTOR);
     h.f32(sr::FIELD_STEEP);
-    for v in [sr::ROCK_FROM, sr::ROCK_LOW, sr::VEG_TOP, sr::SNOW_FULL] {
+    for v in [
+        sr::ROCK_FROM,
+        sr::ROCK_LOW,
+        sr::ALPINE_TUNDRA_Y,
+        sr::VEG_TOP,
+        sr::SNOW_FULL,
+        sr::LOWLAND_CLIFF_Y,
+        sr::LOWLAND_CLIFF_D4,
+        sr::CLIFF_TRANSITION_SPAN,
+    ] {
         h.i32(v);
+    }
+    h.f32(sr::ROCK_JITTER_SURF);
+    for v in [
+        sb::SNOW_LINE,
+        sb::SNOW_FULL,
+        sb::SNOW_GENTLE_SLOPE,
+        sb::STEEP_SLOPE,
+        sb::STEEP_SLOPE_HIGH,
+        sb::STEEP_HIGH_Y,
+        sb::SNOWLINE_NOISE_AMP,
+        sb::ASPECT_SNOWLINE_SHIFT,
+        sb::ASPECT_STEEP_BONUS,
+        sb::RIDGE_CURV_START,
+        sb::RIDGE_CURV_BARE,
+        sb::RIDGE_SCOUR_SHIFT,
+        sb::GULLY_CURV_CAP,
+        sb::GULLY_SNOW_SHIFT,
+        sb::GULLY_STEEP_BONUS,
+        sb::STEEP_SLOPE_MAX,
+    ] {
+        h.f32(v);
     }
 
     // Noises and salts.
@@ -211,7 +246,7 @@ mod tests {
     fn parity_hash_is_pinned_and_stable() {
         assert_eq!(parity_hash(), parity_hash());
         assert_eq!(parity_hash(), EXPECTED_PARITY_HASH);
-        assert_eq!(PARITY_VERSION, 1);
+        assert_eq!(PARITY_VERSION, 5);
     }
 
     #[test]

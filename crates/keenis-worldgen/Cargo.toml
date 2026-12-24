@@ -1,0 +1,23 @@
+[package]
+name = "keenis-worldgen"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Keenis world generation, split out of pumpkin-world; depends on keenis-terrain only, never on Pumpkin crates"
+publish = false
+
+[dependencies]
+keenis-terrain = { path = "../.." }
+rustc-hash.workspace = true
+
+[features]
+# Exposes test-only reference queries (`ShaperGrid::settled_level`) to the host's tests.
+testing = []
+# Enables runtime hydro/river containment and natural-height tripwire atomics.
+# On in unit tests (`cfg(test)`) and when this feature is enabled; off in release builds.
+tripwires = []
+# Forwards `keenis-terrain/stage-timers` lock-free per-function terrain timers.
+stage-timers = ["keenis-terrain/stage-timers"]
+
+[lints]
+workspace = true

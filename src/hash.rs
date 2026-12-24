@@ -55,7 +55,11 @@ pub fn value2(seed: u64, salt: u64, x: f64, z: f64) -> f32 {
     let (fx, fz) = (x.floor(), z.floor());
     let (ix, iz) = (fx as i32, fz as i32);
     let (tx, tz) = ((x - fx) as f32, (z - fz) as f32);
-    let corner = |i: i32, k: i32| unit(hash3(seed, salt, i, 0, k)) * 2.0 - 1.0;
+    let s = mix64(seed ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    let corner = |i: i32, k: i32| {
+        let xz = u64::from(i as u32) | (u64::from(k as u32) << 32);
+        unit(mix64(s ^ mix64(xz))) * 2.0 - 1.0
+    };
     let (ix1, iz1) = (ix.wrapping_add(1), iz.wrapping_add(1));
     let (u, v) = (fade(tx), fade(tz));
     let (c00, c10) = (corner(ix, iz), corner(ix1, iz));
@@ -107,17 +111,27 @@ pub fn fbm2(
     sum / weights * NOISE_SCALE * amp0
 }
 
-use std::f32::consts::{FRAC_PI_2 as HALF_PI, PI, TAU};
+use std::f32::consts::{FRAC_PI_2 as HALF_PI, PI};
 
-const INV_TAU: f32 = 0.159_154_94;
+const INV_TAU_F64: f64 = 1.0 / std::f64::consts::TAU;
 
-/// Deterministic sine: range reduction with `floor`, then an odd degree 9 polynomial. Error
-/// below 2e-4 for any finite argument of moderate size. NaN or infinite input gives NaN.
+/// Deterministic sine: range reduction with `floor` in `f64`, then an odd degree 9 polynomial.
+/// Error below 2e-4 for any finite argument. NaN or infinite input gives NaN.
 #[must_use]
 #[inline]
 pub fn det_sin(x: f32) -> f32 {
-    let k = (x * INV_TAU + 0.5).floor();
-    let mut r = x - k * TAU;
+    let xd = f64::from(x);
+    let q = xd * INV_TAU_F64 + 0.5;
+    let k = if q.abs() < 4_503_599_627_370_496.0 {
+        let mut i = q as i64;
+        if (i as f64) > q {
+            i -= 1;
+        }
+        i as f64
+    } else {
+        q.floor()
+    };
+    let mut r = (xd - k * std::f64::consts::TAU) as f32;
     if r > HALF_PI {
         r = PI - r;
     } else if r < -HALF_PI {

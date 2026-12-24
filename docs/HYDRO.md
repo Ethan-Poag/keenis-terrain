@@ -1,6 +1,6 @@
 # KeenisHydro (rivers), phase 1 — design and implementation spec
 
-Status: phase 1 (offline formula and invariants) plus phase 2 step 1 (section 8) plus graph-based heads/mouths (`HYDRO_VERSION = 4`, `EXPECTED_HYDRO_PARAMS_HASH = 0x7919_8fb1_e893_4af2`, `EXPECTED_PARAMS_HASH = 0xb46e_fc2e_c01a_783c`). Non-spring river heads require `HEAD_MIN_SEA_DIST = 64` blocks from sea and `HEAD_MIN_ELEV = 67` (`has_valid_source`, cached in `H_SRC`); uncaptured sea-ending edges on levels `0..=2` clip at their bisected shoreline crossing `s_sea` (`mouths_in_rect` / `heads_in_rect`). Formula 10 (`field.rs` maths from F9, `FORMULA_VERSION = 10`) is untouched and bit-identical.
+Status: phase 1 (offline formula and invariants) plus phase 2 step 1 (section 8) plus graph-based heads/mouths plus the carve-depth model of section 14 (`HYDRO_VERSION = 6`, `EXPECTED_HYDRO_PARAMS_HASH = 0xd3d5_e84a_2c3d_e351`, `EXPECTED_PARAMS_HASH = 0xc84f_67d2_00b7_1214` at `FORMULA_VERSION = 11`, see `docs/MOUNTAINS.md`). Non-spring river heads require `HEAD_MIN_SEA_DIST = 64` blocks from sea and `HEAD_MIN_ELEV = 67` (`has_valid_source`, cached in `H_SRC`); uncaptured sea-ending edges on levels `0..=2` clip at their bisected shoreline crossing `s_sea` (F9 height `SHORE_LEVEL = 62`, section 15) (`mouths_in_rect` / `heads_in_rect`). Formula 11 changes only the mountain height profile inside the unchanged mask (`docs/MOUNTAINS.md`).
 
 Source of the ideas: `rivers-proto/src/hydro.rs` (clean-room MIT prototype, same author/project)
 and `rivers-proto/RIVERS-DESIGN.md`. No code from GPL/LGPL/MPL projects.
@@ -225,7 +225,8 @@ there. Everything below is `f64`, deterministic, W-independent where noted. New 
 Known limits (numbers in `NOTES.md`): `P` is non-increasing, so a pit in the ground upstream pulls
 the water down for the rest of the edge, and ground that falls faster than `water_slope` leaves
 water far below the ground upstream; the channel is cut down to `W - depth` there (trench up to
-~140 blocks on steep L1 edges in the spawn window, p99 110). Per-column cost: one profile lookup
+~140 blocks on steep L1 edges in the spawn window, p99 110). **Superseded by section 14** (version 5):
+the slope-limited back envelope is replaced by the incision ceiling and knickpoints. Per-column cost: one profile lookup
 for the best channel. Profile construction costs about K F9 shape evaluations per edge, which
 dominates the survey bench.
 
@@ -329,3 +330,117 @@ A level 0 river that ends in the sea opens up toward its mouth instead of narrow
 - `compute_capture`: a tributary's capture reach uses the parent's bank before estuary widening (`bank * half_width(level, flux)`), so connectors into an estuary start at a normal distance.
 - Lake pull in the blend (`blended_water`): a lake alternative pulls neighbouring channel water down at `0.5 * blend_slope` per level block instead of `blend_slope`. A lake disk is measured in level coordinates, which the warp stretches against the world, so the full slope gave a 1.010 world step (2 primary same-level pairs above 1) where an incoming channel (water 247.40) meets the lower lake (246.25); at half slope the lake window primary maximum is 0.976 again (p2 value). Not a `HydroParams` field (the params hash is unaffected by it).
 - G9 refined (`tests/common/continuity.rs`): `Metrics::g9` counts a tributary sample only if `d < bank` AND the tributary flows within 30 degrees (either way, `|cos| >= cos 30`) of its parent (tangents of the traced polylines over +-2 samples, at the sample and at the parent's nearest point; a lake parent, an untraced parent or a degenerate tangent count as parallel). `Metrics::g9_old` is the plain `d < bank` metric, kept and printed as "G9 old (d<bank)"; `g9_no_parallel_creeks` asserts both on the three gate windows. Reason: in the estuary window (8900,-600,2048, seed 42069) the L2 edge (112,-5)->(111,-6) joins the L0 estuary (hw 23.9, bank 57.4 level blocks, about 97 world blocks) at a T, about 76 degrees to the parent's flow (L2 heading (-102,+3), L0 flow (-17,-61)). The old metric counted the 103-block approach across the widened bank band as one parallel creek; a creek that must reach the centre line crosses that band whatever its direction. With the fix its connector is about 48 world blocks (was about 118); the new metric has 0 runs, the old one still 1 run of 103 blocks. `g9_estuary_window_has_no_parallel_creeks` (hydro_continuity) pins the new metric at 0 long runs on that window.
+
+## 14. Carve depth by slope: stream-power incision and knickpoints (`HYDRO_VERSION = 5`)
+
+**Problem (measured on seed 42069, 4096 mountain window at (-2048, 2048), wet river centre
+columns).** The water of an edge was the slope-limited envelope of section 8: where the ground
+fell faster than `water_slope` (about one block per column) the backward recurrence
+`back_k = min(G_k, back_{k+1} + allow_k)` held the water far below the ground upstream of the drop,
+and the column step cut the channel and its bank down to it. Uncarved ground minus water on
+reaches with ground slope > 1.5: p50 98, p95 307, max 517 blocks, a slot canyon about one bank wide
+(built world: Pumpkin's carver takes hydro's height and water and adds only about 4 blocks,
+`INCISE` 3 plus even-y layering; F9's own valleys give the ordinary valley sides, p95 18-48 blocks
+of rise 6-12 blocks from the river). Moderate slopes were barely incised (p50 0.1-0.3).
+
+**Model.** Detachment-limited bedrock incision follows the stream-power law (Howard and Kerby
+1983; Whipple and Tucker 1999), `E = K A^m S^n` with `A` the drainage area, `S` the channel slope,
+`m / n` about 0.5. Incision is bounded by the relief above base level: near sea level a river is
+transport-limited and alluvial (wide, shallow, aggrading floodplain). On reaches steeper than
+incision keeps up with, the bed does not cut a slot; it steps down at knickpoints (waterfalls,
+step-pool cascades) with a short notch (Whipple, Hancock and Anderson 2000 on knickpoint
+retreat; Montgomery and Buffington 1997 on step-pool channels). Here this becomes a depth, not a
+rate: the water of a river sits `D` below the uncarved ground,
+
+```
+D = incise_max * carve_scale(S, z, flux)
+carve_scale = hump(S / incise_slope_peak) * base(z) * area(flux)
+hump(x)  = ((1 - c) 3x + c x^3) / (2 + x^3),   c = incise_steep        (0 at x=0, 1 - 2c/3 at x=1, -> c)
+base(z)  = smoothstep(z, 0, incise_base_ramp),  z = ground height above sea
+area(f)  = min(1, sqrt(f / incise_flux_ref))                            (A^m, m = 0.5, flux as A)
+```
+
+`hump` rises linearly from flat ground (`n = 1`), peaks near `incise_slope_peak` and falls to the
+steep floor `c` (rational, so the function is bit-identical on every platform: only `*`, `/` and
+`sqrt`). Curve at `z >= 48`, `flux >= 16` (D in blocks, `incise_max = 24`):
+
+| S (blocks/block) | 0 | 0.05 | 0.15 | 0.3 | 0.5 | 0.75 | 1.0 | 1.5 | 2.5 | 6 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| carve_scale | 0 | 0.21 | 0.61 | 0.90 | 0.75 | 0.49 | 0.36 | 0.25 | 0.19 | 0.16 |
+| D | 0 | 5.1 | 14.6 | 21.6 | 17.9 | 11.9 | 8.6 | 6.0 | 4.5 | 3.8 |
+
+**Profile (`compute_profile`, `Profile`).** `S_k` is the ground's fall per world column around
+sample `k`: per interval `water_slope * max(0, G_n - G_{n+1}) / allow_n` (the same world metric as
+the allowance of section 11), averaged over the intervals `k-2 ..= k+1`. `flux` is the edge's own
+(`flux(a) * share`). The incision ceiling is `u_k = G_k - D_k`. The water is then built
+**forward** (no backward envelope):
+
+* `f_0 = u_0`. In interval `n` the ceiling falls at `sigma = (u_n - u_{n+1}) / ds` and the water may
+  fall at `alpha = allow_n / ds` (level blocks).
+* `sigma <= alpha`: `f_{n+1} = min(f_n, u_{n+1})`, linear between samples (as before; with `D = 0` this
+  is exactly the old envelope on such ground).
+* `sigma > alpha`: the water falls at `alpha` and, each time it meets the ceiling, drops
+  `knick_lag` at a **knickpoint**: positions `x_j = (g0 + j lag) / (sigma - alpha)`, `g0 = u_n - f_n`,
+  `j = 0, 1, ...`, so the water never lies more than `lag` below the ceiling. `Profile::kc` holds
+  the cumulative knickpoint drop at each sample; the positions are closed-form, a lookup is O(1).
+* Edge water: `P(s) = min(L(s), max(wb, f(s), wa - A(s) - K(s)))`, `K` the cumulative knickpoint
+  drop; `L` is the node-to-node interpolation that takes each knickpoint whole and spreads the rest
+  of `wa - wb` over `A` (if the knickpoints exceed `wa - wb` they are scaled down). `P(0) = wa`,
+  `P(len) = wb`, non-increasing, continuous slope within the allowance, steps only at knickpoints.
+* Trench bound: on any reach the water is within `D + lag` of the ceiling `G`, except where it holds
+  level behind a rise of the ground downstream (pits, unchanged limit).
+
+**Falls (columns).** A column whose arc lies in the band `[s_k, s_k + knick_gap * water_slope /
+alpha)` below a knickpoint where `P` really steps down (> 0.5) is dry (`ColumnDebug::knick`, treated
+like a perched column: no water, no cross-section); the band reaches into the next interval. One
+world column changes the arc by at most `water_slope / alpha`, so with `knick_gap = 1.5` no two wet
+four-neighbours straddle a fall, and the centre line is dry for at most 1.5 blocks (G7 allows 2).
+Pumpkin's `waterfall_lips` turns such a gap above a jump of `FALL_MIN` or more into a waterfall
+(the knickpoint drop `knick_lag = 8` keeps the jump at 6 or more after even flooring).
+
+**Blend (section 10) changes.** (1) A column is also dry when an alternative channel that pulls it
+(term below the own level plus `lag`) has the column's nearest point in its knickpoint band (a
+knickpoint at a node is seen by the neighbouring edges). (2) The dry band of the gather reach also
+applies at the `blend_reach` cut-off (`score > blend_reach - blend_band`): with water no longer lagging
+in trenches, a creek high on a valley side met a big pull there. (3) `blend_step` 1.5 -> 1.0, so a
+pull that stops without a dry band adds at most 1.0 to a channel step of up to `water_slope`.
+(4) Symmetric lift (creeks, level 2, not lakes, only): a river of a smaller level number holds the column up to
+`W_parent - blend_slope * score`, so a tributary running beside its parent before the junction
+never sits below it (uncapped: a lift capped at the ground follows the rough ground and leaves
+steps; water above the pre-channel ground is deeper water, the bank step keeps the banks at or
+below `W + 0.5`, and the perch rule still dries a column far below it); the lift has the same dry
+band as the pull where it stops at the reach or at `blend_reach`.
+
+**Constants** (`HydroParams`, all in `hydro_params_hash` in this order after `estuary_depth`):
+`incise_max` 24, `incise_slope_peak` 0.3, `incise_steep` 0.15, `incise_base_ramp` 48,
+`incise_flux_ref` 16, `knick_lag` 8, `knick_gap` 1.5; changed: `blend_step` 1.0 (was 1.5).
+
+**Measured (same window, after formula 11):** ground slope > 1.5: depth p50 5.0, p95 14.4, max 39
+(was 98 / 307 / 394); slope 1-1.5: 5.2 / 15.1 / 34 (was 37 / 207 / 517); overall p95 22.7, max 73
+(was 133 / 517). Median depth by slope 0..0.05 / 0.15..0.3 / 0.3..0.5 / 0.75..1 / >1.5:
+1.7 / 5.0 / 6.8 / 6.0 / 5.0. Fixtures (`tests/shapes_gates.rs::carve_depth_is_a_hump_of_slope`):
+steep creek (1600, 4140) p50 4.4 p95 10.4; moderate river (290, 1096) p50 10.6; floodplain
+(-3530, 2104) p95 0.0. G8 on the gate windows: all pairs `|dW| <= 2` (max 1.28), primary max 0.992.
+Remaining limit: pits along an edge (ground rising downstream) still hold the water low for the
+rest of the edge (low-slope p95 24-30, max 73 in the mountain window).
+
+## 15. Mouths on the server's sea line (`HYDRO_VERSION = 6`)
+
+`s_sea` (and so `mouths_in_rect` and the clip of every uncaptured sea-ending edge) splits land from
+sea at F9 height `SHORE_LEVEL = SEA_LEVEL - 1 = 62` (land `>= 62`, sea `< 62`) instead of
+`SEA_LEVEL` (land `> 63`). Pumpkin's sea is natural top `< 62` and it plans no sea column, so a
+mouth clipped at 63 stopped on the dry 62-high beach shelf of flat coasts, up to ~160 blocks short
+of the water, and Pumpkin's delta side threads (unsigned distance to the clipped segment) closed
+into a ring around the end cap (gallery 2026-12-07, stills 11-13, world seed
+1375076194846733617). Only the seven comparisons of the `s_sea` block change; node and graph
+tests (`elev <= SEA_LEVEL`) are unchanged. Steep coasts, where 62 and 63 cross at the same
+place, do not move.
+
+**Measured** (world seed 1375076194846733617, `mouths_in_rect` over [-6144, 6144]^2): 64 -> 65
+mouths, all 65 with F9 `>= 62` two blocks landward and `< 62` two blocks seaward (v5: 0 of 64,
+every mouth sat on 63); mouths moved p50 31, p90 101, max 168 blocks seaward. Still 12's main
+mouth (2028.3, 4817.3) -> (1883.5, 4805.5). Gate: `tests/hydro_gates.rs::gate7_mouths_on_the_server_sea_line`
+(both seeds). `HYDRO_GOLDEN_HASH` is unchanged: the gate-2 grid has no mouth. The G10 window tests
+`hydro_continuity::g10_estuaries` and `rivers_metrics::g10_estuaries_open_and_widen`, which found
+no mouth in their windows at v5, pass again.
+

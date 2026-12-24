@@ -1,6 +1,6 @@
 # Formula 10 bump (rivers + feather + parity): the one combined instruction
 
-Not applied in cc-f10-int. In this tree `FORMULA_VERSION` is still 9, `EXPECTED_PARAMS_HASH` is still
+Not applied in the F10 integration pass. In this tree `FORMULA_VERSION` is still 9, `EXPECTED_PARAMS_HASH` is still
 `0x458e_1801_1b1a_4b36`, and every pin below is at its F9 value. The later Formula 10 job applies
 everything here in ONE commit across the three repos (crate, Pumpkin, client). The hashes below were
 computed with a scratch project that replicates `params_hash` (see "Computed hashes"), not by
@@ -73,7 +73,7 @@ failing test without checking it against this table.
 
 `EXPECTED_PARAMS_HASH` / `0x458e_1801_1b1a_4b36` -> `0x9b5b_9d48_98cf_3bc7`, and `FORMULA_VERSION` 9 -> 10.
 
-### 3.1 Crate (`keenis-terrain`)
+### 3.1 Crate (`<keenis-terrain>`)
 
 | Site | What to do |
 |---|---|
@@ -97,12 +97,12 @@ failing test without checking it against this table.
 Source of truth for the lines above is `grep -n` at this commit; line numbers shift once the three
 fold lines are inserted in `src/version.rs`, so edit by content.
 
-### 3.2 Pumpkin (`keenis-pumpkin`)
+### 3.2 Pumpkin (`<pumpkin>`)
 
 | Site | What to do |
 |---|---|
 | `crates/pumpkin-world/src/generation/datapack/tests_keenis_terrain.rs:1102` (`keenis_params_hash_is_the_handshake_hash`) | literal -> `0x9b5b_9d48_98cf_3bc7`. Line 1101 compares to `EXPECTED_PARAMS_HASH` and needs no edit |
-| `Cargo.toml:229` | dependency on `keenis-terrain`; no edit, but the tests rebuild against the bumped crate |
+| `Cargo.toml:229` | path dep on `<keenis-terrain>`; no edit, but the tests rebuild against the bumped crate |
 | `crates/pumpkin-world/src/generation/proto_chunk_test/stage_parity.rs:755-769` | matches `parity_hash` only by test name (vanilla stage parity); no change |
 
 No other Pumpkin file pins the params hash, `FORMULA_VERSION`, or the module hashes. The Pumpkin tree
@@ -110,7 +110,7 @@ has no farview server code (no handshake `Ack` is built there), so there is noth
 server-side. Its feather goldens (the 4 re-pinned blocks) and the parity golden are crate-derived and
 do not move with the handshake bump.
 
-### 3.3 Client (`keenis-client`)
+### 3.3 Client (`<client>`)
 
 | Site | What to do |
 |---|---|

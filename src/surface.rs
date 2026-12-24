@@ -23,7 +23,11 @@ pub use crate::dither::{
 };
 pub use crate::freeze::{FREEZE_FULL, FREEZE_START, freeze_coverage, freeze_ramp};
 pub use crate::snow_band::{
-    SNOW_FULL, SNOW_GENTLE_SLOPE, SNOW_LINE, STEEP_SLOPE, slope, snow_coverage,
+    ASPECT_SNOWLINE_SHIFT, ASPECT_STEEP_BONUS, GULLY_CURV_CAP, GULLY_SNOW_SHIFT, GULLY_STEEP_BONUS,
+    RIDGE_CURV_BARE, RIDGE_CURV_START, RIDGE_SCOUR_SHIFT, SNOW_FULL, SNOW_GENTLE_SLOPE, SNOW_LINE,
+    SNOWLINE_NOISE_AMP, STEEP_HIGH_Y, STEEP_SLOPE, STEEP_SLOPE_HIGH, STEEP_SLOPE_MAX, TerrainGeom,
+    eroded_geom, eroded_slope, field_geom, final_geom, final_slope, height_geom, slope,
+    snow_coverage, snow_coverage_at, snow_coverage_geom, steep_limit_at,
 };
 pub use crate::snow_tiers::cell_snows;
 
@@ -124,7 +128,6 @@ pub fn classify(c: &Column, slope: f32, x: i32, z: i32) -> Top {
             biome: BiomeKind::Ocean,
         };
     }
-    let (block, biome) = ground_class(c, slope, x, z);
     // Coverage 0.5 is the old midpoint step (gentle 1340, and 1500 as the slope steepens).
     if snow_coverage(c.height, slope) >= 0.5 {
         return Top {
@@ -134,6 +137,7 @@ pub fn classify(c: &Column, slope: f32, x: i32, z: i32) -> Top {
             biome: BiomeKind::SnowyPeaks,
         };
     }
+    let (block, biome) = ground_class(c, slope, x, z);
     Top {
         height,
         block,
@@ -147,13 +151,16 @@ pub fn classify(c: &Column, slope: f32, x: i32, z: i32) -> Top {
 /// [`height_threshold_jitter`] at block (`x`, `z`), like the server's `y_above` rules.
 #[must_use]
 pub fn ground_class(c: &Column, slope: f32, x: i32, z: i32) -> (TopBlock, BiomeKind) {
-    let rock_low = jittered_threshold(ROCK_LOW, x, z);
-    let rock_from = jittered_threshold(ROCK_FROM, x, z);
-    if (c.height >= rock_low && slope >= STEEP_SLOPE)
-        || (c.height >= rock_from && slope > STEEP_SLOPE)
-        || (c.height < rock_from && slope > 1.5)
-    {
-        return (TopBlock::Stone, BiomeKind::Mountain);
+    if slope >= STEEP_SLOPE {
+        let jitter = height_threshold_jitter(x, z);
+        let rock_low = ROCK_LOW + jitter;
+        let rock_from = ROCK_FROM + jitter;
+        if c.height >= rock_low
+            || (c.height >= rock_from && slope > STEEP_SLOPE)
+            || (c.height < rock_from && slope > 1.5)
+        {
+            return (TopBlock::Stone, BiomeKind::Mountain);
+        }
     }
     // Forest on gentle, non-mountain, inland ground; plains elsewhere. Erosion is the field's
     // own "flatness" input, so low erosion (rugged) reads as forest cover on hills.
@@ -195,13 +202,13 @@ mod tests {
         assert_eq!(classify(&col(1350.0), 0.25, 0, 0).block, TopBlock::Snow);
         assert_eq!(classify(&col(1350.0), 0.6, 0, 0).block, TopBlock::Grass);
         assert_eq!(classify(&col(1600.0), 0.6, 0, 0).block, TopBlock::Snow);
-        assert_eq!(classify(&col(1600.0), 0.9, 0, 0).block, TopBlock::Stone);
+        assert_eq!(classify(&col(1600.0), 1.05, 0, 0).block, TopBlock::Stone);
         // The ramp itself: gentle slopes go 0 at 1180, 0.5 at 1340, 1 at 1500.
         assert_eq!(snow_coverage(1180.0, 0.25), 0.0);
         assert!((snow_coverage(1340.0, 0.25) - 0.5).abs() < 1e-5);
         assert_eq!(snow_coverage(1500.0, 0.25), 1.0);
         assert_eq!(snow_coverage(1179.0, 0.25), 0.0);
-        assert_eq!(snow_coverage(1600.0, 0.9), 0.0);
+        assert_eq!(snow_coverage(1600.0, 1.05), 0.0);
         // Freeze temperature ramp: 0 at 0.25, 1 at 0.05, 0.5 at the old 0.15 threshold.
         assert_eq!(freeze_coverage(0.25, 0.25), 0.0);
         assert!((freeze_coverage(0.15, 0.25) - 0.5).abs() < 1e-5);

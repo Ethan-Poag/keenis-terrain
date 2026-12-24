@@ -39,7 +39,7 @@ L2: spacing 400 nodes i 76..=90 j -9..=5: nodes=225 sea=63 land=162 lakes=0 term
 L2 longest river (primary edges, sum of segment lengths in field-space blocks, from any window node, path may leave window, cap 500 hops): 5536 blocks, 11 hops, from node (86, 4) to node (77, -1), ends at sea
 runtime: scan 52.7 s, images 2.9 s, network 0.0 s, total 56.1 s
 
-== gate summary (2026-11-25; phase 1) ==
+== gate summary (lead, 2026-11-25 HST; crate rivers-f10 @ 516169d; logs <logs>/cc-keenis-rivers-p1-*) ==
 seed for this map: world seed 42069 from the world copy's level.dat (verified, copy deleted afterwards), terrain keyed with seeds::terrain_seed(42069) as the server does.
 gate1 downhill/cycles: 10,200 nodes (L0 40x40, L1 30x30, L2 30x30 x seeds 42069/12345/0), 6,924 land: cycles 0, key violations 0, uphill water edges 0, segment wa<wb 0, unexpected sinks 0, walk-cap hits 0, max share error 0; Kahn topo sort consumed every window. 95 lakes (29 terminal), 13 promoted sinks, 856 splits, 68 raised (ponded) nodes; hydro primary == F9 down() on 6,203/6,203 all-fast-path nodes.
 gate2 determinism: 20,480 columns bit-identical forward / reversed / 4 threads / warm repeat; HYDRO_GOLDEN_HASH 0x939e7ed9e810df2e pinned. Cross-platform (Windows/macOS): pin written, NOT verified on those platforms.

@@ -1,9 +1,9 @@
 # `keenis-terrain` — Shared Terrain Formula Crate Design
 
 **Date:** 2026-11-25  
-**Status:** Design implemented  
-**Author:** Ethan  
-**License:** MIT (`SPDX-License-Identifier: MIT`), compatible with Pumpkin (`MIT` / `GPL-3.0`) and Keenis Client / Horizon (`LGPL-3.0-or-later`). Clean-room code; contains zero Mojang or Horizon source (with `src/strata.rs` ported from Pumpkin's MIT-licensed `strata.rs`).
+**Status:** Historical design notes (November 2026); later formulas are documented in `docs/`  
+**Author:** MC Engineer  
+**License:** MIT (`SPDX-License-Identifier: MIT`), compatible with Pumpkin (`MIT` / `GPL-3.0`) and Keenis Client / Horizon (`LGPL-3.0-or-later`). Clean-room code; contains zero Mojang, Pumpkin, or Horizon source.
 
 ---
 
@@ -11,7 +11,7 @@
 
 Currently, the Keenis terrain formula (Formula 9 / Climate 3) is maintained as **two hand-synced copies** across `keenis-pumpkin` (`terrain-v7-mix-f9`) and Horizon / Keenis Client (`keenis-farview-mix-f9`), connected only by a handshake `params_hash` (`0x9b5b_9d48_98cf_3bc7`) and manual golden tests. Every formula tweak requires porting code twice, copying files verbatim, and re-running far-vs-real proofs twice.
 
-### 1.1 Client Copy (`farview/mix/horizon` on `keenis-farview-mix-f9`)
+### 1.1 Client Copy (`<dev>/horizon` on `keenis-farview-mix-f9`)
 - `crates/keenis-field/` (workspace crate, `std` + `sha2 = "0.10"`, MIT):
   - `src/lib.rs`: `FORMULA_VERSION = 10`, `CLIMATE_VERSION = 3`, `params_hash`, `default_params_hash`, `GOLDEN_PARAMS_HASH = 0x9b5b_9d48_98cf_3bc7`, `GOLDEN`, `GOLDEN_TERRAIN_SEED`.
   - `src/field.rs`: `SEA_LEVEL`, `Column`, `Channel`, `Params`, `KeenisField` (`new`, `with_params`, `shared`, `sample_height`, `sample_column`), thread-local grid/column caches (`NODES`, `SEGS`, `DOWN`, `ORDER`, `COLS`, `SHORE_GRID`).
@@ -30,7 +30,7 @@ Currently, the Keenis terrain formula (Formula 9 / Climate 3) is maintained as *
 - `crates/horizon-client-render/src/keenis_farview.rs` & `crates/horizon-client/src/game/network/remote/farview.rs`:
   - `keenis_farview.rs` hardcodes `FORMULA_VERSION = 10` and `EXPECTED_PARAMS_HASH = 0x9b5b_9d48_98cf_3bc7` separately from `keenis_field`.
 
-### 1.2 Pumpkin Copy (`farview/mix/keenis-pumpkin` on `terrain-v7-mix-f9`)
+### 1.2 Pumpkin Copy (`<dev>/keenis-pumpkin` on `terrain-v7-mix-f9`)
 - `crates/pumpkin-world/src/generation/`:
   - **Verbatim copies (0-byte diff vs `keenis-field`):**
     - `keenis_field.rs` == `keenis-field/src/field.rs`
@@ -145,7 +145,7 @@ Key root re-exports in `src/lib.rs`:
 - `keenis_far.rs` delegates `FREEZE_BLEND`, `freeze_coverage`, `lerp`, `blend`, `snow_coverage`, `slope`, `cell_snows`, `surface_model`, and `surface` to `keenis_terrain`.
 
 #### Ship Gate: Snow-Edge Cost <= 1.2x Pre-Snow-Edge Baseline
-Baseline measurement (`far_surface_cost`):
+Baseline measurement in the snow-edge cost rebench log (`far_surface_cost`):
 - `width 1`: baseline `28,107 ns/col` vs snow-edge `26,999 ns/col` (0.96x)
 - `width 4`: baseline `47,231 ns/col` vs snow-edge `143,818 ns/col` (**3.04x**)
 - `width 16`: baseline `54,558 ns/col` vs snow-edge `146,418 ns/col` (**2.68x**)
@@ -168,35 +168,3 @@ Baseline measurement (`far_surface_cost`):
    - `tier_sum` already skips `lam < 2 * width` (only accumulating constant variance `hi2`). Any further tier skipping is allowed only if proven to keep error below one `cell_hash` step (`1/4096`) and keep all golden tests bit-exact.
 
 ---
-
-## 3. Repository & Integration Workflow
-
-- **Dependency Pinning:** Both `keenis-pumpkin` and `keenis-client` depend on `keenis-terrain` via explicit `git` + `rev = "<sha>"` pins in `Cargo.toml` + `Cargo.lock`.
-- **Client Integration:** Land the client migration as a focused change on `keenis-client` (deleting `crates/keenis-field`, pinning `keenis-terrain`, updating `keenis_far.rs` / `keenis_climate.rs` / `keenis_farview.rs`, and applying the `CellCache` snow-edge optimization) so downstream client forks can pull the exact same pinned commit.
-
----
-
-## 4. Key Risks & Mitigations
-
-1. **Private Git Cargo auth:** When `keenis-terrain` is hosted in a private repository, configure `[net] git-fetch-with-cli = true` in `~/.cargo/config.toml` (or SSH keys) to fetch the dependency. During local-commit-only verification before commits are pushed, use Cargo's `--config patch...` override rather than editing `Cargo.toml` away from the `git` + `rev` pin.
-2. **Cross-crate inlining under non-LTO profiles:** `horizon` uses `--profile fast` (`lto = false`) for local builds and `cargo test`. Missing `#[inline]` on `keenis-terrain` hot paths would regress both `fast` client builds and tests. Mitigated by `#[inline]` on all hot functions and before/after benchmarks on both sides.
-3. **Pumpkin's strict workspace Clippy lints:** `pumpkin-world` denies `clippy::pedantic`, `nursery`, `unwrap_used`, `expect_used`, `panic`. Keeping `keenis-terrain` clean under `clippy::pedantic` prevents friction and keeps code quality uniform.
-
----
-
-## 5. Update 2026-11-25 — Formula 9 extraction notes
-
-What changed for the crate:
-- **`slope_hold` is gone** on both sides. Freeze coverage is no longer scaled by slope; do not add it to `freeze.rs`.
-- **Side-ramp and snow tagging are client drawing** (`keenis_far.rs`, `gfx/lod.rs`, `lod/mesh.rs`, `terrain.wgsl`). They stay in the client and are not part of `keenis-terrain`.
-- **`keenis-field/src/trees.rs`** (far trees: 5-block grid, per-biome mix, pure hash of position, MIT) moves into the crate as `trees`.
-- **Local wiring first:** both consumers can test against a local path dependency before switching to a `git` + `rev` pin once the crate commit is pushed.
-
-### Gates (all must pass)
-1. `default_params_hash() == EXPECTED_PARAMS_HASH` on the crate, Pumpkin and the client.
-2. Formula 9 proof numbers unchanged: snow 99.15% grid / 94.08% snow edges, biome 100%, height model mean |dh| 0.20.
-3. No Pumpkin regression: all keenis unit tests, the hopper GameTests, and chunk-gen bench within noise of before.
-4. Snow-edge cost: `surface_cell` at most 1.2x the pre-snow-edge `surface_center` baseline on every width (1, 4, 16, 32, 64), with identical output (hash of `surface_cell` over a fixed grid before == after).
-5. `snow_tiers` golden-value tests in the crate (`SNOW_GOLDEN`, `FRACTION_GOLDEN`, `SNOWS_GOLDEN`).
-
-Next after this: biome feathering.

@@ -96,13 +96,7 @@ fn window_metrics(seed: u64, x0: i32, z0: i32, size: usize) -> common::continuit
 /// G10 on two windows of seed 42069 that hold L0 mouths (the 4096 spawn window holds none): one
 /// mouth, and two mouths. The surface reaches 63 within one block per column, the channel is open
 /// into the sea, the mouth is at least 1.5x as wide as 8 half widths upstream and none narrows.
-// After HYDRO_VERSION 4 shoreline clipping, G10 finds the expected mouths with
-// an open channel, step <= 1 and width ratio >= 1.5, but one mouth in the
-// (5500, 700) window of seed 42069 has a last-step width dip of 56 -> 53
-// (NARROW_TOL is 2). That is hydro width-sequence behavior, not the
-// scan-past-s_sea bug fixed in tests/common/continuity.rs.
 #[test]
-#[ignore = "HYDRO_VERSION 4 mouth at (5619, 1257) narrows 56->53 vs NARROW_TOL 2"]
 fn g10_estuaries_open_and_widen() {
     for (x0, z0, size, mouths) in [(3000, 200, 512, 1), (5500, 700, 768, 2)] {
         let m = window_metrics(42069, x0, z0, size);

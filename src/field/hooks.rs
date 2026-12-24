@@ -14,7 +14,9 @@
     reason = "the hook set is fixed by the hydro spec; some hooks are used only by tests and the audit API"
 )]
 
-use super::{Column, KeenisField, Params, SEA_LEVEL, SHORE, Seg, Shape, curve, seg_dist, smin};
+use super::{
+    Column, GRADIENTS, KeenisField, Params, Seg, gnoise_in, seg_dist_sq, smin,
+};
 use std::cell::RefCell;
 
 /// F9's lattice node (position, routing elevation, valley floor under it).
@@ -197,24 +199,51 @@ impl KeenisField {
         self.id
     }
 
+    /// Raw uplift `(u, mountain, continents)` at warped shape coordinates `(wx, wz)`.
+    #[inline]
+    pub(crate) fn hk_uplift(&self, wx: f64, wz: f64) -> (f64, f64, f64) {
+        self.uplift(wx, wz)
+    }
+
+    /// Regional mountain form weights (`[rounded, arete, horn, mesa, terraced, badlands]`) at
+    /// warped shape coordinates `(wx, wz)`.
+    #[inline]
+    pub(crate) fn hk_form_weights(&self, wx: f64, wz: f64) -> [f64; 6] {
+        self.form_weights(wx, wz)
+    }
+
     /// The top-level warp, as applied to origin-offset coordinates in `surface()`.
     #[inline]
     pub(crate) fn hk_warp(&self, x: f64, z: f64) -> (f64, f64) {
         self.warp(x, z)
     }
 
+    #[inline]
+    fn hk_level_warp_in(
+        &self,
+        g: &mut [(u64, f64, f64)],
+        level: u8,
+        x: f64,
+        z: f64,
+    ) -> (f64, f64) {
+        let sp = self.p.level_spacing[level as usize];
+        let a = 0.22 * sp;
+        let x = x + a * gnoise_in(g, self.s(40 + level as u64), x / (1.3 * sp), z / (1.3 * sp));
+        let z = z + a * gnoise_in(g, self.s(50 + level as u64), x / (1.3 * sp), z / (1.3 * sp));
+        let b = self.p.bend * sp;
+        let x = x + b * gnoise_in(g, self.s(60 + level as u64), x / (0.4 * sp), z / (0.4 * sp));
+        let z = z + b * gnoise_in(g, self.s(70 + level as u64), x / (0.4 * sp), z / (0.4 * sp));
+        (x, z)
+    }
+
     /// The per-level bend warp at the top of `carve()`: the coordinates level `level`'s streams
     /// are located in, for a point already passed through [`Self::hk_warp`].
     #[inline]
     pub(crate) fn hk_level_warp(&self, level: u8, x: f64, z: f64) -> (f64, f64) {
-        let sp = self.p.level_spacing[level as usize];
-        let a = 0.22 * sp;
-        let x = x + a * super::gnoise(self.s(40 + level as u64), x / (1.3 * sp), z / (1.3 * sp));
-        let z = z + a * super::gnoise(self.s(50 + level as u64), x / (1.3 * sp), z / (1.3 * sp));
-        let b = self.p.bend * sp;
-        let x = x + b * super::gnoise(self.s(60 + level as u64), x / (0.4 * sp), z / (0.4 * sp));
-        let z = z + b * super::gnoise(self.s(70 + level as u64), x / (0.4 * sp), z / (0.4 * sp));
-        (x, z)
+        GRADIENTS.with(|g| {
+            let mut g = g.borrow_mut();
+            self.hk_level_warp_in(&mut g, level, x, z)
+        })
     }
 
     /// F9's shape height after all three carves at warped coordinates (`shape(wx, wz, 3).height`):
@@ -229,19 +258,8 @@ impl KeenisField {
     /// coordinates pays for one evaluation. The height is bit-identical to `hk_shape_height`.
     #[inline]
     pub(crate) fn hk_shape_traced(&self, wx: f64, wz: f64) -> (f64, [(f64, f64); 3]) {
-        let (u, _, _) = self.uplift(wx, wz);
-        let mut sh = u;
-        let mut lw = [(0.0, 0.0); 3];
-        WIN_PROF.with(|w| {
-            let mut w = w.borrow_mut();
-            for level in 0..3u8 {
-                let ((nh, _, _), l) =
-                    self.hk_carve_traced(level, wx, wz, sh, &mut w[level as usize]);
-                lw[level as usize] = l;
-                sh = nh;
-            }
-        });
-        (sh, lw)
+        let (s, lw) = self.shape_macro(wx, wz);
+        (s.height, lw)
     }
 
     /// Shape coordinates `q` (the input of [`Self::hk_level_warp`]) with
@@ -259,7 +277,10 @@ impl KeenisField {
         guess: Option<(f64, f64)>,
     ) -> Option<(f64, f64)> {
         let sp = self.p.level_spacing[level as usize];
-        newton_unwarp(|x, z| self.hk_level_warp(level, x, z), (lx, lz), guess, sp)
+        GRADIENTS.with(|g| {
+            let mut g = g.borrow_mut();
+            newton_unwarp(|x, z| self.hk_level_warp_in(&mut g, level, x, z), (lx, lz), guess, sp)
+        })
     }
 
     /// World coordinates (x, z) (NOT origin-offset) such that the top warp of `(x + origin)`
@@ -272,7 +293,10 @@ impl KeenisField {
     ) -> Option<(f64, f64)> {
         let (ox, oz) = self.p.origin;
         let sp = self.p.level_spacing[0];
-        newton_unwarp(|x, z| self.warp(x + ox, z + oz), (wx, wz), guess, sp)
+        GRADIENTS.with(|g| {
+            let mut g = g.borrow_mut();
+            newton_unwarp(|x, z| self.warp_in(&mut g, x + ox, z + oz), (wx, wz), guess, sp)
+        })
     }
 
     /// Forward chain from world (x, z) to shape coordinates: `warp(x + origin)`.
@@ -281,172 +305,25 @@ impl KeenisField {
         self.warp(x + self.p.origin.0, z + self.p.origin.1)
     }
 
+    /// Bit-exact height-only variant of [`Self::hk_column_traced`]: returns `hk_column_traced(x, z).0.height`
+    /// while skipping `water_distance` and all 5 biome `fbm` evaluations.
+    /// Used by `KeenisHydro` rim sampling (`lake_rim_ground`, `tarn_spec`, `pater_beads`, `wetland_spec`).
+    pub(crate) fn hk_height_only(&self, x: f64, z: f64) -> f32 {
+        let (ox, oz) = (x + self.p.origin.0, z + self.p.origin.1);
+        let (_, h) = self.surface(ox, oz);
+        h as f32
+    }
+
     /// F9's column at world (x, z), plus a [`Trace`] of its intermediate coordinates.
-    ///
-    /// # Lockstep copy of `field.rs`
-    ///
-    /// This is a **verbatim copy of F9's column path** (`compute_column`, `surface`,
-    /// `shape(wx, wz, 3)` and one `carve` per level), with the same expressions in the same order
-    /// and the same private helpers, plus recording of the per-level warped coordinates and the
-    /// rock term. It exists so hydro does not recompute the warps (about 18 gnoise per column).
-    /// It deliberately does not touch F9's `COLS` cache (hydro has its own). Node elevations still
-    /// come from F9's own `node()`/`shape()` through `seg()`.
-    ///
-    /// **It must be kept in lockstep with `field.rs`.** If you change F9's column path, change this
-    /// too (and bump the formula). The tests `traced_column_matches_f9_bit_for_bit`,
-    /// `trace_level_warp_matches_hook` and `trace_rock_term_reproduces_height` fail on any drift.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "verbatim copy of F9's column path, kept in lockstep"
-    )]
+    #[inline]
     pub(crate) fn hk_column_traced(&self, x: f64, z: f64) -> (Column, Trace) {
-        let (x, z) = (x + self.p.origin.0, z + self.p.origin.1);
-        // surface(x, z)
-        let (wx, wz) = self.warp(x, z);
-        // shape(wx, wz, 3)
-        let (u, m, c) = self.uplift(wx, wz);
-        let mut sh = u;
-        let (mut floor0, mut dist0) = (u, f64::MAX);
-        let mut lw = [(0.0, 0.0); 3];
-        WIN_COL.with(|wins| {
-            let mut wins = wins.borrow_mut();
-            for level in 0..3u8 {
-                let ((nh, d, bed), w) =
-                    self.hk_carve_traced(level, wx, wz, sh, &mut wins[level as usize]);
-                lw[level as usize] = w;
-                if level == 0 {
-                    floor0 = bed.min(u);
-                    dist0 = d;
-                }
-                sh = nh;
-            }
-        });
-        let s = Shape {
-            height: sh,
-            uplift: u,
-            floor0,
-            dist0,
-            mountain: m,
-            c,
-        };
-        let above = (s.height - SEA_LEVEL).max(0.0);
-        let rock = self.p.detail * (0.3 + 0.7 * s.mountain) * (above / 400.0).min(1.0);
-        let rock_noise = fbm(self.s(20), x, z, 150.0, 3, 0.45);
-        let h = s.height + rock * rock_noise;
-        // compute_column, from `rel` on
-        let rel = ((h - s.floor0) / (s.uplift - s.floor0).max(1.0)).clamp(0.0, 1.0);
-        let c = s.c;
-        let continents = curve(
-            &[
-                (-0.45, -0.75),
-                (-0.12, -0.3),
-                (-0.02, -0.2),
-                (0.0, -0.175),
-                (0.013, -0.11),
-                (0.1, 0.0),
-                (0.3, 0.3),
-                (0.6, 0.6),
-            ],
-            c,
-        );
-        // Carved bays and coves below sea level read as ocean too, deepening with the water;
-        // the last couple of blocks of shallows are beach, so the sand meets the water.
-        let continents = if h < SHORE {
-            continents.min(curve(
-                &[
-                    (0.0, -0.7),
-                    (25.0, -0.5),
-                    (40.0, -0.38),
-                    (55.0, -0.24),
-                    (59.5, -0.2),
-                    (SHORE, -0.185),
-                ],
-                h,
-            ))
-        } else {
-            // Dry land is coast (beach) only within a few tens of blocks of the water
-            // and below y 72, so flat coastal plains do not turn into wide sand flats.
-            let inland = continents.max(-0.1);
-            if h < 72.0 {
-                let width = 50.0 + 40.0 * fbm(self.s(23), x, z, 400.0, 2, 0.5).clamp(-1.0, 1.0);
-                let d = self.water_distance(x, z) / width.max(15.0);
-                let lift = smoothstep(h, 66.0, 72.0);
-                inland.min(curve(
-                    &[(0.0, -0.185), (0.8, -0.13), (1.0, -0.1)],
-                    d.max(lift),
-                ))
-            } else {
-                inland
-            }
-        };
-        let high = smoothstep(h, 250.0, 1100.0);
-        let erosion =
-            (0.42 - 1.25 * high * (0.35 + 0.65 * rel) - 0.25 * s.mountain).clamp(-1.0, 1.0);
-        // Patches of exposed foothills read as windswept (erosion band 0.45..0.55).
-        let wind = smoothstep(h, 140.0, 260.0)
-            * (1.0 - smoothstep(h, 600.0, 760.0))
-            * (1.0 - smoothstep(s.mountain, 0.5, 0.8))
-            * smoothstep(fbm(self.s(22), x, z, 4500.0, 2, 0.5), 0.0, 0.08);
-        let erosion = erosion + (0.5 - erosion) * wind;
-        // Regional variety (v7.3): low wet flats go to the flat end of the erosion scale (swamps
-        // and, where hot, mangroves), and some rolling uplands to the eroded-hills end (where it
-        // is hot and dry that reads as badlands). Both stay out of the mountains.
-        let calm = 1.0 - smoothstep(s.mountain, 0.0, 0.2);
-        let swamp = smoothstep(fbm(self.s(24), x, z, 3600.0, 2, 0.5), 0.08, 0.26)
-            * (1.0 - smoothstep(h, 72.0, 100.0))
-            * calm;
-        let erosion = erosion + (0.72 - erosion) * swamp;
-        let mesa = smoothstep(fbm(self.s(25), x, z, 4200.0, 2, 0.5), -0.08, 0.12)
-            * smoothstep(h, 90.0, 130.0)
-            * (1.0 - smoothstep(h, 420.0, 520.0))
-            * (1.0 - wind)
-            * calm;
-        let erosion = erosion + (-0.05 - erosion) * mesa;
-        // Windswept biomes sit inland, so those patches count as mid-inland.
-        let continents = continents.max(continents + (0.12 - continents) * wind);
-        // Peaks and valleys; windswept patches sit in the mid/high slice like real exposed hills.
-        let pv = -0.75 + 1.7 * rel * (0.3 + 0.7 * high.max(s.mountain));
-        let pv = pv.max(pv + (0.05 + 0.4 * rel - pv) * wind);
-        let sign = if fbm(self.s(21), x, z, 3000.0, 2, 0.5) < 0.0 {
-            -1.0
-        } else {
-            1.0
-        };
-        let ridges = sign * (1.0 + pv) / 3.0;
-        let coast = if c >= 0.0 {
-            1.0 - smoothstep(c, 0.03, 0.08)
-        } else {
-            1.0 - smoothstep(-c, 0.08, 0.14)
-        };
-        let col = Column {
-            height: h as f32,
-            continents: continents as f32,
-            erosion: erosion as f32,
-            ridges: ridges as f32,
-            mountain: s.mountain as f32,
-            coast: coast as f32,
-            river_distance: s.dist0 as f32,
-            river_bed: s.floor0.min(h) as f32,
-            valley_position: rel as f32,
-        };
-        (
-            col,
-            Trace {
-                ox: x,
-                oz: z,
-                wx,
-                wz,
-                lw,
-                pre_rock: s.height,
-                rock,
-                rock_noise,
-            },
-        )
+        self.eval_column_traced(x, z)
     }
 
     /// Copy of `carve` that also returns the level's bend-warped coordinates, and reads the
     /// 5x5 streams from `win` (refilled when the cell changes) instead of `seg()` per stream.
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     fn hk_carve_traced(
         &self,
         level: u8,
@@ -454,17 +331,25 @@ impl KeenisField {
         z: f64,
         h: f64,
         win: &mut Option<SegWin>,
+        zone_cache: &mut Option<f64>,
+        upland_raw: &mut Option<f64>,
+        form_w: &mut Option<[f64; 6]>,
     ) -> ((f64, f64, f64), (f64, f64)) {
         let l = level as usize;
         let sp = self.p.level_spacing[l];
+        let (orig_x, orig_z) = (x, z);
         // Bend the streams: each level samples its grid through its own gentle warp.
-        let a = 0.22 * sp;
-        let x = x + a * gnoise(self.s(40 + level as u64), x / (1.3 * sp), z / (1.3 * sp));
-        let z = z + a * gnoise(self.s(50 + level as u64), x / (1.3 * sp), z / (1.3 * sp));
-        // A finer bend, so a stream is not a straight line between two grid points.
-        let b = self.p.bend * sp;
-        let x = x + b * gnoise(self.s(60 + level as u64), x / (0.4 * sp), z / (0.4 * sp));
-        let z = z + b * gnoise(self.s(70 + level as u64), x / (0.4 * sp), z / (0.4 * sp));
+        let (x, z) = GRADIENTS.with(|g| {
+            let mut g = g.borrow_mut();
+            let a = 0.22 * sp;
+            let x = x + a * gnoise_in(&mut g, self.s(40 + level as u64), x / (1.3 * sp), z / (1.3 * sp));
+            let z = z + a * gnoise_in(&mut g, self.s(50 + level as u64), x / (1.3 * sp), z / (1.3 * sp));
+            // A finer bend, so a stream is not a straight line between two grid points.
+            let b = self.p.bend * sp;
+            let x = x + b * gnoise_in(&mut g, self.s(60 + level as u64), x / (0.4 * sp), z / (0.4 * sp));
+            let z = z + b * gnoise_in(&mut g, self.s(70 + level as u64), x / (0.4 * sp), z / (0.4 * sp));
+            (x, z)
+        });
         let lw = (x, z);
         let k = self.p.blend;
         let (ci, cj) = ((x / sp).floor() as i32, (z / sp).floor() as i32);
@@ -488,33 +373,69 @@ impl KeenisField {
         }
         let segs = &win.as_ref().expect("window filled above").segs;
         let flat = 0.04 * w;
-        let (mut out, mut bd, mut bf) = (h, f64::MAX, h);
-        for dj in -2..=2 {
-            for di in -2..=2 {
-                let s = segs[((dj + 2) * 5 + di + 2) as usize];
-                if s.ax == s.bx && s.az == s.bz {
-                    continue; // a sink: no stream leaves it
-                }
-                let (d, t) = seg_dist(x, z, &s);
-                let bed = lerp(t, s.fa, s.fb);
-                if d < bd {
-                    bd = d;
-                    bf = bed;
-                }
-                // Wider valleys for bigger streams; valley heads narrow to a point.
-                let head = 1.0;
-                let ow = w * (0.55 + 0.15 * lerp(t, s.oa as f64, s.ob as f64)) * head;
-                if bed < h && d < ow {
-                    let t = ((d - flat) / (ow - flat)).clamp(0.0, 1.0);
-                    // The wall eases up to `k` above the ground at the valley's edge, so the
-                    // smooth-min below meets the uncarved ground without a crease.
-                    // Shallow valleys blend less, so they don't leave a groove of their own.
-                    let kk = k.min(0.5 * (h - bed));
-                    let cut = bed
-                        + (h - bed) * t.powf(self.p.level_power[l])
-                        + kk * smoothstep(t, 0.75, 1.0);
-                    out = smin(out, cut, kk);
-                }
+        let mut scree_cache: Option<f64> = None;
+        let mut wiggle_cache: Option<f64> = None;
+        let mut fjord_cache: Option<f64> = None;
+        let (mut out, mut bd, mut bd2, mut bf) = (h, f64::MAX, f64::INFINITY, h);
+        for s in segs {
+            if s.ax == s.bx && s.az == s.bz {
+                continue; // a sink: no stream leaves it
+            }
+            let (d2, t) = seg_dist_sq(x, z, s);
+            let bed = lerp(t, s.fa, s.fb);
+            let ow = w * (0.55 + 0.15 * lerp(t, s.oa as f64, s.ob as f64));
+            let need_carve = bed < h && d2 <= ow * ow;
+            if d2 >= bd2 && !need_carve {
+                continue;
+            }
+            #[allow(
+                clippy::imprecise_flops,
+                reason = "keeps the measured v7 field bit-identical"
+            )]
+            let d = d2.sqrt();
+            if d < bd {
+                bd = d;
+                bd2 = d2;
+                bf = bed;
+            }
+            if bed < h && d < ow {
+                // The wall eases up to `k` above the ground at the valley's edge, so the
+                // smooth-min below meets the uncarved ground without a crease.
+                // Shallow valleys blend less, so they don't leave a groove of their own.
+                let depth = h - bed;
+                let kk = k.min(0.5 * depth);
+                let scree_n = if bed > 190.0 && depth > 70.0 {
+                    *scree_cache.get_or_insert_with(|| self.scree_noise(x, z, h))
+                } else {
+                    0.0
+                };
+                let zone = if level <= 2 && bed > 66.0 && depth > 24.0 {
+                    *zone_cache.get_or_insert_with(|| {
+                        self.canyon_zone(orig_x, orig_z, upland_raw, form_w)
+                    })
+                } else {
+                    0.0
+                };
+                let fjord = if level <= 1 && depth > 55.0 && bed < 260.0 {
+                    *fjord_cache.get_or_insert_with(|| self.fjord_province(orig_x, orig_z))
+                } else {
+                    0.0
+                };
+                let cut = self.valley_cut(
+                    level,
+                    x,
+                    z,
+                    flat,
+                    ow,
+                    d,
+                    bed,
+                    h,
+                    scree_n,
+                    zone,
+                    fjord,
+                    &mut wiggle_cache,
+                );
+                out = smin(out, cut, kk);
             }
         }
         ((out, bd, bf), lw)
@@ -581,7 +502,7 @@ impl KeenisField {
 /// The start is `guess`, else `target - (f(target) - target)`. 12 iterations at most, converged
 /// when the residual (Euclidean) is below 1e-4, `None` otherwise. Steps are capped at `max_step`.
 fn newton_unwarp(
-    f: impl Fn(f64, f64) -> (f64, f64),
+    mut f: impl FnMut(f64, f64) -> (f64, f64),
     target: (f64, f64),
     guess: Option<(f64, f64)>,
     max_step: f64,

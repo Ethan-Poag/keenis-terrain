@@ -16,7 +16,7 @@
 use keenis_terrain::hydro::NO_LEVEL;
 use keenis_terrain::{
     EXPECTED_HYDRO_PARAMS_HASH, FORMULA_VERSION, HYDRO_VERSION, HydroColumn, KeenisField,
-    KeenisHydro, SEA_LEVEL, default_hydro_params_hash, default_params_hash,
+    KeenisHydro, SEA_LEVEL, SHORE_LEVEL, default_hydro_params_hash, default_params_hash,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -27,8 +27,9 @@ const SEED: u64 = 42069;
 /// Pinned FNV-1a over all 15 output words of `HydroColumn::to_bits` for the gate-2 grid,
 /// seed 42069. Computed 2026-11-25 on branch `rivers-f10` (phase 1, hydro v1); re-pinned 2026-11-25:
 /// perched-channel and levee fix; re-pinned again for phase 2 step 1 (hydro v2, ground-following
-/// water profile).
-const HYDRO_GOLDEN_HASH: u64 = 0x21ad_6758_2e68_2df7;
+/// water profile); re-pinned 2026-12-06 for hydro v5 (carve depth, knickpoints) on formula 11
+/// (mountain forms); re-pinned 2026-12-07 for hydro v6 (mouths clipped at `SHORE_LEVEL` 62).
+const HYDRO_GOLDEN_HASH: u64 = 0x5cd0_2f75_a6a2_f904;
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -177,7 +178,7 @@ fn hash_all(cols: &[[u32; 15]]) -> u64 {
 
 #[test]
 fn gate2_determinism() {
-    assert_eq!(HYDRO_VERSION, 4);
+    assert_eq!(HYDRO_VERSION, 11);
     assert_eq!(default_hydro_params_hash(), EXPECTED_HYDRO_PARAMS_HASH);
     let grid = Arc::new(gate2_grid());
     let n = grid.len();
@@ -285,8 +286,8 @@ fn f9_grid_hash(f: &KeenisField) -> u64 {
 
 #[test]
 fn gate3_f9_untouched() {
-    assert_eq!(default_params_hash(), 0xb46e_fc2e_c01a_783c);
-    assert_eq!(FORMULA_VERSION, 10);
+    assert_eq!(default_params_hash(), keenis_terrain::EXPECTED_PARAMS_HASH);
+    assert_eq!(FORMULA_VERSION, 18);
     let h = KeenisHydro::new(SEED);
     // Hydro pass over the same grid on this thread first.
     let mut changed = 0usize;
@@ -300,7 +301,7 @@ fn gate3_f9_untouched() {
     eprintln!(
         "GATE gate3: F9 grid hash after hydro pass = {hash:#018x} (water cols in pass: {changed})"
     );
-    assert_eq!(hash, 0xba6d_54fa_1dd9_712a);
+    assert_eq!(hash, 0x8a88_e411_3cdd_97b4);
 
     // Non-height base fields equal F9 bitwise on the gate-2 grid.
     let grid = gate2_grid();
@@ -702,4 +703,54 @@ fn gate6_water_containment() {
     eprintln!("GATE gate6: examples no-water (x,z,h,f9h,d,hw,level): {ex2:?}");
     assert_eq!(not_below, 0);
     assert_eq!(inside_nowater + inside_notbelow, 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gate 7: mouths on the server's sea line
+// ---------------------------------------------------------------------------------------------
+
+/// Every drawn mouth is the crossing of F9 ground height `SHORE_LEVEL` (62, the server's sea
+/// line: Pumpkin plans no column whose natural top is below 62): the ground 2 blocks landward is
+/// at least 62 and the ground 2 blocks seaward is below it. At hydro v5 every mouth sat on 63,
+/// so on flat coasts the river stopped on the dry 62-high shelf and the delta threads closed into
+/// a ring around its end (gallery 2026-12-07, stills 11-13, world seed 1375076194846733617).
+#[test]
+fn gate7_mouths_on_the_server_sea_line() {
+    let gallery = keenis_terrain::seeds::terrain_seed(1_375_076_194_846_733_617);
+    for (name, seed) in [("42069", SEED), ("gallery", gallery)] {
+        let h = KeenisHydro::new(seed);
+        let f = h.field();
+        let mouths = h.mouths_in_rect(-6144.0, -6144.0, 6144.0, 6144.0);
+        let ground = |x: f64, z: f64| f64::from(f.sample_column(x, z).height);
+        let bad: Vec<_> = mouths
+            .iter()
+            .filter(|m| {
+                ground(m.x - 2.0 * m.dx, m.z - 2.0 * m.dz) < SHORE_LEVEL
+                    || ground(m.x + 2.0 * m.dx, m.z + 2.0 * m.dz) >= SHORE_LEVEL
+            })
+            .map(|m| (m.x, m.z, m.level))
+            .collect();
+        println!(
+            "GATE gate7 {name}: mouths {} off the sea line {}",
+            mouths.len(),
+            bad.len()
+        );
+        assert!(mouths.len() >= 10, "{name}: only {} mouths", mouths.len());
+        assert!(bad.is_empty(), "{name}: mouths off the sea line: {bad:?}");
+    }
+    // Still 12: the main river of the deltaA window reaches the water at x ~1884, not the shelf
+    // edge at x ~2028 where v5 clipped it.
+    let h = KeenisHydro::new(gallery);
+    let m: Vec<_> = h
+        .mouths_in_rect(1792.0, 4608.0, 2304.0, 5120.0)
+        .into_iter()
+        .filter(|m| m.level == 0)
+        .collect();
+    assert_eq!(m.len(), 1);
+    assert!(
+        m[0].x < 1900.0 && (m[0].z - 4805.0).abs() < 20.0,
+        "deltaA mouth at ({}, {})",
+        m[0].x,
+        m[0].z
+    );
 }

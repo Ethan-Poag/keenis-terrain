@@ -32,11 +32,11 @@ fn grid_hash() -> u64 {
 
 #[test]
 fn f9_grid_hash_pinned() {
-    assert_eq!(grid_hash(), 0xba6d_54fa_1dd9_712a);
+    assert_eq!(grid_hash(), 0x8a88_e411_3cdd_97b4);
 }
 
 #[test]
 fn f9_versions_pinned() {
-    assert_eq!(default_params_hash(), 0xb46e_fc2e_c01a_783c);
-    assert_eq!(FORMULA_VERSION, 10);
+    assert_eq!(default_params_hash(), keenis_terrain::EXPECTED_PARAMS_HASH);
+    assert_eq!(FORMULA_VERSION, 18);
 }

@@ -24,7 +24,8 @@
 use crate::snow_tiers::mix32;
 
 /// Version of the feathering rule.
-pub const FEATHER_VERSION: u32 = 1;
+/// 2 = add Mud/Podzol/Mycelium classes and 8 missing overworld surface biomes (35 total).
+pub const FEATHER_VERSION: u32 = 2;
 /// Feather radius in blocks (Chebyshev distance to the neighbouring quart cell).
 pub const FEATHER_RADIUS: i32 = 3;
 /// Far LOD cells wider than one block skip feathering: the speckle is a per-block pattern, and a wider cell's single sample could only alias it.
@@ -44,25 +45,36 @@ pub enum TopClass {
     Sand = 2,
     /// Terracotta (badlands).
     Terracotta = 3,
-    /// Stone (stony shore / peaks).
+    /// Stone / gravel rock surface (stony shore, stony peaks, windswept gravelly hills).
     Stone = 4,
+    /// Mud (mangrove swamp).
+    Mud = 5,
+    /// Podzol / coarse dirt conifer floor (old-growth pine & spruce taiga).
+    Podzol = 6,
+    /// Mycelium (mushroom fields).
+    Mycelium = 7,
 }
 
-/// Biome name -> class, sorted by name. Every other biome has no class.
+/// Biome name -> class, sorted strictly by name for binary search. Every other biome has no class.
 pub const TOP_CLASSES: &[(&str, TopClass)] = &[
     ("minecraft:badlands", TopClass::Terracotta),
     ("minecraft:bamboo_jungle", TopClass::Grass),
     ("minecraft:beach", TopClass::Sand),
     ("minecraft:birch_forest", TopClass::Grass),
     ("minecraft:cherry_grove", TopClass::Grass),
+    ("minecraft:dappled_forest", TopClass::Grass),
     ("minecraft:dark_forest", TopClass::Grass),
     ("minecraft:desert", TopClass::Sand),
     ("minecraft:eroded_badlands", TopClass::Terracotta),
     ("minecraft:flower_forest", TopClass::Grass),
     ("minecraft:forest", TopClass::Grass),
     ("minecraft:jungle", TopClass::Grass),
+    ("minecraft:mangrove_swamp", TopClass::Mud),
     ("minecraft:meadow", TopClass::Grass),
+    ("minecraft:mushroom_fields", TopClass::Mycelium),
     ("minecraft:old_growth_birch_forest", TopClass::Grass),
+    ("minecraft:old_growth_pine_taiga", TopClass::Podzol),
+    ("minecraft:old_growth_spruce_taiga", TopClass::Podzol),
     ("minecraft:pale_garden", TopClass::Grass),
     ("minecraft:plains", TopClass::Grass),
     ("minecraft:savanna", TopClass::Grass),
@@ -76,6 +88,9 @@ pub const TOP_CLASSES: &[(&str, TopClass)] = &[
     ("minecraft:sunflower_plains", TopClass::Grass),
     ("minecraft:taiga", TopClass::Grass),
     ("minecraft:windswept_forest", TopClass::Grass),
+    ("minecraft:windswept_gravelly_hills", TopClass::Stone),
+    ("minecraft:windswept_hills", TopClass::Grass),
+    ("minecraft:windswept_savanna", TopClass::Grass),
     ("minecraft:wooded_badlands", TopClass::Terracotta),
 ];
 
@@ -265,7 +280,7 @@ pub fn feather_params_hash() -> u64 {
 }
 
 /// Pinned [`feather_params_hash`]: changing the rule must be a conscious act.
-pub const EXPECTED_FEATHER_PARAMS_HASH: u64 = 0xceee_e1a2_cb7b_a8fd;
+pub const EXPECTED_FEATHER_PARAMS_HASH: u64 = 0x2723_ac64_5b30_6326;
 
 #[cfg(test)]
 #[allow(
@@ -481,9 +496,9 @@ mod tests {
         let h = feather_params_hash();
         eprintln!("feather_params_hash = {h:#018x}");
         assert_eq!(h, EXPECTED_FEATHER_PARAMS_HASH);
-        assert_eq!(FEATHER_VERSION, 1);
+        assert_eq!(FEATHER_VERSION, 2);
         assert_eq!(crate::default_params_hash(), crate::EXPECTED_PARAMS_HASH);
-        assert_eq!(crate::FORMULA_VERSION, 10);
+        assert_eq!(crate::FORMULA_VERSION, 18);
     }
 
     #[test]
@@ -510,14 +525,20 @@ mod tests {
         assert_eq!(top_class("beach"), Some(TopClass::Sand));
         assert_eq!(top_class("minecraft:stony_peaks"), Some(TopClass::Stone));
         assert_eq!(top_class("wooded_badlands"), Some(TopClass::Terracotta));
+        assert_eq!(top_class("dappled_forest"), Some(TopClass::Grass));
+        assert_eq!(top_class("mangrove_swamp"), Some(TopClass::Mud));
+        assert_eq!(top_class("mushroom_fields"), Some(TopClass::Mycelium));
+        assert_eq!(top_class("old_growth_pine_taiga"), Some(TopClass::Podzol));
+        assert_eq!(top_class("old_growth_spruce_taiga"), Some(TopClass::Podzol));
+        assert_eq!(top_class("windswept_gravelly_hills"), Some(TopClass::Stone));
+        assert_eq!(top_class("windswept_hills"), Some(TopClass::Grass));
+        assert_eq!(top_class("windswept_savanna"), Some(TopClass::Grass));
         for n in [
             "ocean",
             "river",
             "swamp",
             "frozen_peaks",
             "ice_spikes",
-            "dappled_forest",
-            "mushroom_fields",
             "",
             "minecraft:",
         ] {

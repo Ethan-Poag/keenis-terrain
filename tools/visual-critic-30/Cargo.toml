@@ -1,0 +1,8 @@
+[package]
+name = "visual-critic-30"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+keenis-terrain = { path = "../..", features = ["client-surface", "test-support"] }
+png = "0.18"

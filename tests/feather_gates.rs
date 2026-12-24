@@ -36,19 +36,19 @@ fn grid_hash() -> u64 {
 
 #[test]
 fn f9_grid_hash_pinned() {
-    assert_eq!(grid_hash(), 0xba6d_54fa_1dd9_712a);
+    assert_eq!(grid_hash(), 0x8a88_e411_3cdd_97b4);
 }
 
 #[test]
 fn f9_versions_unchanged_by_feather() {
-    assert_eq!(default_params_hash(), 0xb46e_fc2e_c01a_783c);
-    assert_eq!(EXPECTED_PARAMS_HASH, 0xb46e_fc2e_c01a_783c);
-    assert_eq!(FORMULA_VERSION, 10);
+    assert_eq!(default_params_hash(), EXPECTED_PARAMS_HASH);
+    assert_eq!(EXPECTED_PARAMS_HASH, 0x1eff_b839_75ee_3e32);
+    assert_eq!(FORMULA_VERSION, 18);
 }
 
 #[test]
 fn feather_pins() {
-    assert_eq!(FEATHER_VERSION, 1);
+    assert_eq!(FEATHER_VERSION, 2);
     assert_eq!(FEATHER_RADIUS, 3);
     assert_eq!(feather_params_hash(), EXPECTED_FEATHER_PARAMS_HASH);
 }

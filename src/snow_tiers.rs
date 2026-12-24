@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Ethan Poag.
-//! Seed-independent six-tier snow noise, matching the reference `snow_tiers.py` model.
+//! Seed-independent six-tier snow noise, matching Timmy's `snow_tiers.py` (PR #2 comment 171).
 //!
 //! This is the contract the terrain (Pumpkin, formula 9) must copy: the same constants
 //! ([`LAM`], [`AMP`], the 0.37 / 0.61 lattice offsets, the hash salts, the 1e-6 coverage clip,
@@ -278,6 +278,24 @@ pub fn snow_threshold(x: i32, z: i32) -> f32 {
     norm_cdf(lo) as f32
 }
 
+/// Smooth, seed-independent world-space snowline wander in `[-2.0, 2.0]` (unit variance
+/// before clamping), built from the two coarsest snow-tier wavelengths (`256` and `128` blocks).
+///
+/// Used by [`crate::snow_band`] so snowline elevation thresholds wander organically across
+/// ridges instead of forming flat horizontal contours, while remaining LOD-invariant and
+/// seed-independent.
+#[must_use]
+#[inline]
+pub fn snowline_noise(x: f64, z: f64) -> f32 {
+    // Distinct lattice salts (6 and 7) so the snowline wander is uncorrelated with the
+    // 6-tier patch dither (salts 0..6).
+    let c0 = layer(x / LAM[0] + 0.19, z / LAM[0] + 0.83, 6);
+    let c1 = layer(x / LAM[1] + 0.53, z / LAM[1] + 0.29, 7);
+    // 0.75^2 + 0.6614378277661477^2 = 1.0 (unit variance)
+    let v = 0.75 * c0 + 0.661_437_827_766_147_7 * c1;
+    v.clamp(-2.0, 2.0) as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -492,7 +510,7 @@ mod tests {
 
     #[test]
     fn snow_fraction_means_match_coverage_at_every_width() {
-        // Reference distribution check (300k samples in the reference script; 80k here keeps the test short).
+        // Timmy's check in comment 171 (300k in the script; 80k here keeps the test short).
         let mut st = 0x3u64;
         let mut next = || {
             st = st.wrapping_add(0x9e37_79b9_7f4a_7c15);

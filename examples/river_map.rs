@@ -165,6 +165,9 @@ fn scan(seed: u64, threads: usize) -> (Vec<Px>, Vec<HydroColumn>, Vec<ColumnDebu
             river_half_width: 0.0,
             river_distance: f32::INFINITY,
             river_level: NO_LEVEL,
+            river_bend_lat: 0.0,
+            braid_activity: 0.0,
+            is_waterfall_lip: false,
         };
         w() * w()
     ];

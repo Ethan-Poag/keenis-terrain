@@ -1,6 +1,6 @@
 rivers p2 proof (job cc-rivers-p2-r2) -- crate rivers-f10 @ 9cd687d, Pumpkin rivers-f10 @ e783ef70c
 generated 2026-11-26 HST, world seed 42069 (confirmed from the world copy's level.dat), terrain keyed with seeds::terrain_seed like the server. Offline tool runs only; no servers, no ports.
-Offline verification run (map4096, gates, continuity, tests, map-p2lake, map-p2est, lakefind).
+Logs: <logs>/cc-rivers-p2-r2-proof-*.log (map4096, gates, continuity, tests, map-p2lake, map-p2est, lakefind), flake logs cc-rivers-p2-r2-flake-*.log.
 Machine load during runs: 5-8 (other jobs). Phase 1 numbers are from evidence/rivers-p1-proof.txt (p1 code, 516169d) and NOTES.md step0 baselines (p1 code re-measured on the same window).
 
 == PHASE 2 GATES, p1 vs p2 ==

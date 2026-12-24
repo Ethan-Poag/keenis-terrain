@@ -1,63 +1,110 @@
 # keenis-terrain
 
-I built `keenis-terrain` as the single shared Rust crate for the Keenis terrain generator, drainage/river network, climate math, biome feathering, snow coverage, and surface/feature parity rules. Both the Pumpkin server and the Keenis client (far view) depend on this crate so they evaluate the exact same deterministic pure functions instead of maintaining hand-synced copies.
+Custom Minecraft world generation for tall worlds, written in Rust. It is the terrain engine behind **Keenis**, a friends' server that runs on [Pumpkin](https://github.com/Pumpkin-MC/Pumpkin), a Rust Minecraft server.
 
-## How Pumpkin and the Keenis Client Use It
+- **Tall worlds:** terrain built for a world height of 2,096 blocks (`y = -64` to `y = +2032`), about 5.5 times vanilla's 384-block height.
+- **Deterministic watershed hydrology:** a continental Voronoi watershed graph with priority-flood drainage, then rivers, lakes, deltas, braids, meanders, waterfalls and karst springs (`hydro`, `hydro_v21`). The same seed always gives the same rivers.
+- **Climate and snow:** datapack-order climate math, snow tiers, snow bands and freeze coverage (`climate`, `snow_tiers`, `snow_band`, `freeze`).
+- **Learned erosion:** a two-stage INT8 CNN cascade (`erosion_cnn`) adds an erosion residual on top of the base height field. The weights are embedded in the crate, so there are no ML runtime dependencies.
+- **Floating islands** over open ocean, with placement, shapes and block writing (`keenis_worldgen::islands`).
+- **Shared surface contract:** surface rules, strata, feathering and far-column queries, so distant terrain (LOD) and full chunks agree block for block (`surface_rules`, `parity`, `KeenisSurface::far_column`).
 
-- **Pumpkin server (`keenis-pumpkin`):** Wraps `KeenisField` and `KeenisHydro` inside worldgen density functions and surface/feature builders, deriving `terrain_seed` and `climate_seed` via `seeds` so the server never has to expose the raw world seed. It calls `surface_rules`, `strata`, `feather`, `snow_tiers`, `snow_band`, `freeze`, `trees`, and `seaweed` to place real chunk terrain and features deterministically.
-- **Keenis client (far view):** Receives the derived `terrain_seed` and `climate_seed` during the far-view handshake and samples `KeenisField`, `KeenisHydro`, `surface_model`, `climate`, `feather`, `surface_rules`, `strata`, `snow_tiers`, `freeze`, `trees`, and `seaweed` directly per column or LOD cell. Because both sides run the same crate with pinned version constants and hashes, far-view terrain matches generated chunks bit-for-bit.
+Requires Rust 1.95 or newer (edition 2024).
 
-## Modules
+## Performance
 
-- `field`: Macro height field and climate channels (`KeenisField`, `Params`, `Column`, `Channel`, `SEA_LEVEL`).
-- `hydro`: Drainage DAG, ground-following river profiles, tributary capture, lake rim capping, and estuaries (`KeenisHydro`, `HydroParams`, `HydroColumn`).
-- `seeds`: One-way `terrain_seed` and `climate_seed` derivation from a world seed or per-world secret (`sha2`).
-- `climate`: Datapack climate math (`temperature`, `vegetation`, `depth`, `desert_fix_weight`, `clamped_map`) in the server's exact `f32`/`f64` operation order.
-- `surface_model`: Roughness surface model (`surface_y`, `surface_cell`, `surface_y_coarse`).
-- `surface_rules`, `strata`, `blocks`, `hash`, `seaweed`, `trees`, `parity`: Deterministic surface block selection, geological strata, underwater floors, seaweed, and tree placement sites shared by real chunks and far view.
-- `feather`: Quart-grid biome top-block feathering (`FEATHER_VERSION`, `feather`, `feather_take`).
-- `dither`, `snow_tiers`, `snow_band`, `freeze`: Height-threshold jitter, six-tier snow noise, alpine snow band, and freeze coverage.
-- `version`: Handshake version constants and `params_hash`.
-- `surface` *(feature `client-surface`)*: Client-only fallback surface classifier (`TopBlock`, `BiomeKind`, `classify`, `ground_class`).
+Cold generation benchmark on an Intel Core i5-12400T, seed 42069. CPU time is process CPU time divided by chunks.
 
-## Versioning & Handshake Contract (`PLAN_VERSION` / `HYDRO_VERSION`)
+| Workload | keenis-terrain | Stock Pumpkin, vanilla terrain (384-tall) |
+|---|---|---|
+| Playable chunks, radius 256, 1 thread | **31.8 CPU ms/chunk** | 13.7 CPU ms/chunk |
+| Playable chunks, radius 512, 8 threads | **32.8 CPU ms/chunk** (182.5 chunks/s) | 18.7 CPU ms/chunk |
 
-Output from this crate is bit-for-bit part of the server/client contract. Any change to the terrain math, drainage graph, feathering, or surface parity rules must bump the corresponding version constant so mismatched server and client builds never draw incompatible far terrain or river plans:
+Distant-terrain surface sampling, radius 2048 with `--far-sampler --near-radius 512`:
 
-- `FORMULA_VERSION` (`10`) and `CLIMATE_VERSION` (`3`) in `src/version.rs`.
-- `HYDRO_VERSION` (`4`, with graph-based river heads and shoreline-clipped mouths) in `src/hydro.rs`, hashed via `hydro_params_hash` / `EXPECTED_HYDRO_PARAMS_HASH`.
-- `FEATHER_VERSION` (`1`) in `src/feather.rs` and `PARITY_VERSION` (`1`) in `src/parity.rs`.
-- `params_hash(&Params)` / `EXPECTED_PARAMS_HASH` in `src/version.rs` folds `FORMULA_VERSION`, `CLIMATE_VERSION`, `default_hydro_params_hash()`, `feather_params_hash()`, `parity_hash()`, and every `Params` field (never the seed) in fixed order using FNV-1a.
-- Downstream river-plan and far-view handshakes (`PLAN_VERSION` on the server/client plan protocol, paired with `HYDRO_VERSION`, `FORMULA_VERSION`, and `EXPECTED_PARAMS_HASH` from this crate) require both sides to agree on these constants before enabling far-view rendering or river-plan streaming.
+| Threads | Cost |
+|---|---|
+| 1 thread | **4.28 CPU ms per equivalent chunk** |
+| 6 threads | **5.30 CPU ms per equivalent chunk** |
 
-## Features
+How to read these numbers:
 
-- `default`: Core terrain, hydro, climate, snow, feathering, and surface/feature parity modules.
-- `client-surface`: Enables `surface` (the client's 6-kind heuristic fallback classifier).
-- `serde`: Derives `Serialize` / `Deserialize` on `Column`, `Channel`, and `Params`.
-- `test-support`: Exposes the hydro network audit API (`NetworkAudit`, `network_edges`, `lake_nodes`, `trace_channels`) and enables the `bench` and `river_map` examples.
+- Stock Pumpkin was measured with an empty pack, on the same Pumpkin binary and the same Intel Core i5-12400T, cold, seed 42069.
+- Keenis generates a world more than five times taller than vanilla (2,096 blocks vs 384) and adds rivers, erosion, karst and floating islands.
+- "Equivalent chunk" counts distant-terrain tiles as the full-resolution chunks they stand in for.
 
-## Running Tests & Checks
+## Point your coding agent at this repo
 
-```bash
-# Default test suite
-cargo test --release
+**This is a Rust library, not a mod.** There is no `.jar` to drop into a `mods/` folder. It is a Cargo workspace with two crates:
 
-# Full test suite including hydro continuity, gates, and metrics (test-support + client-surface + serde)
-cargo test --release --all-features
+- `keenis-terrain` (root): height field, climate, hydrology, erosion CNN, snow, surface rules.
+- `keenis-worldgen` (`crates/keenis-worldgen`): chunk planning, river carving and water, floating islands, and surface writing. It talks to its host through the traits in `keenis_worldgen::host` (`BlockPalette`, `ChunkWriter`, `Noise3`) and never depends on Pumpkin crates.
 
-# Lints and formatting
-cargo clippy --all-targets --all-features -- -D warnings
-cargo fmt --check
+To use it, a Pumpkin server implements those host traits and calls the worldgen passes from its chunk generation pipeline. A coding agent can do that wiring. Copy this prompt:
+
+```text
+Integrate the keenis-terrain workspace (https://github.com/Ethan-Poag/keenis-terrain)
+into my Pumpkin server checkout.
+
+1. Read README.md, DESIGN.md and docs/ in keenis-terrain, plus the public API of
+   crates/keenis-worldgen/src/host.rs (BlockPalette, ChunkWriter, Noise3).
+2. Add keenis-terrain and keenis-worldgen as git dependencies of the Pumpkin
+   world-generation crate, pinned to one commit.
+3. Implement BlockPalette, ChunkWriter and Noise3 for Pumpkin's block states,
+   chunk storage and noise.
+4. Call the Keenis chunk plan and surface passes from Pumpkin's overworld
+   generation stages, and use KeenisSurface::far_column for distant-terrain
+   sampling so far terrain matches full chunks.
+5. Set the overworld dimension height to 2096 blocks starting at y = -64.
+6. Build, run the keenis-terrain workspace tests, generate a world with seed
+   42069, and show me chunk output and timings before changing anything else.
 ```
 
-Note: `tests/hydro_continuity.rs` includes one `#[ignore]`d test (`g6_water_columns_10x`) documenting an intentionally unreached 10x water-column ratio; all other tests run by default under `--all-features`.
+Add the dependencies like this (replace `<commit>` with a commit hash):
 
-## License & Third-Party Attributions
+```toml
+[dependencies]
+keenis-terrain = { git = "https://github.com/Ethan-Poag/keenis-terrain", rev = "<commit>" }
+keenis-worldgen = { git = "https://github.com/Ethan-Poag/keenis-terrain", rev = "<commit>" }
+```
 
-This crate is licensed under the [MIT License](LICENSE) (Copyright © 2026 Ethan Poag). Every source file in this repository is original or derived only from MIT-compatible / public-domain sources, with no Mojang, GPL, LGPL, or MPL code:
+## Workspace layout
 
-- `src/strata.rs`: Ported from Pumpkin's `strata.rs` (MIT License) and adapted to use this crate's deterministic `det_sin` / `det_cos` and `terrain_seed`.
-- `src/snow_tiers.rs`: Uses Peter John Acklam's rational approximation for the inverse standard normal CDF (`norm_inv`, public domain).
-- `src/hash.rs`, `src/version.rs`, `src/hydro.rs`: Use standard public-domain hashing primitives (SplitMix64 finalizer and FNV-1a).
-- Cargo dependencies: `sha2` (MIT OR Apache-2.0), optional `serde` (MIT OR Apache-2.0), dev-dependency `png` (MIT OR Apache-2.0).
+```text
+Cargo.toml                  workspace root and the keenis-terrain crate
+src/                        keenis-terrain: field, climate, hydro, hydro_v21, erosion_cnn, snow, surface rules
+src/*.bin                   embedded INT8 erosion-CNN weights
+src/hydro_v21/earth_water_atlas.bin   embedded river-delta atlas
+crates/keenis-worldgen/     chunk plan, rivers, islands, surface writing, host traits
+examples/                   river_map, bench, and audit tools (need --features test-support)
+tests/                      continuity, hydro gates, water rules, regression tests
+testdata/                   test vectors for the erosion-CNN conformance test
+tools/                      atlas bake script, river continuity checker, visual critic
+docs/                       hydro, mountains, feathering and formula-bump notes
+evidence/                   river map renders and proof logs from the hydro work
+DESIGN.md                   original design notes (November 2026)
+LICENSE                     MIT
+```
+
+## Build, test, examples
+
+```sh
+cargo build --workspace --release
+cargo test --workspace --features test-support
+
+# Render a river map for seed 42069 into ./evidence-out
+cargo run --release --features test-support --example river_map -- --world-seed 42069 --out evidence-out
+
+# Single-thread terrain benches: f9 | hydro | chunk | stream | stages
+cargo run --release --features test-support --example bench -- stages
+```
+
+Features of `keenis-terrain`: `client-surface` (client fallback surface classifier), `serde`, `test-support` (hydro audit API used by examples and tests) and `stage-timers`.
+
+## Data sources
+
+The river-delta atlas (`src/hydro_v21/earth_water_atlas.bin`) is baked by `tools/bake_earth_atlas.py` from AWS Terrain Tiles (Mapzen Terrarium: USGS 3DEP, SRTM, GMTED2010, ArcticDEM, EU-DEM, CDEM) and the EC JRC Global Surface Water dataset, plus procedural archetypes. See that script for the per-delta sources.
+
+## License
+
+MIT. See [LICENSE](LICENSE). The `keenis-worldgen` crate manifest declares `MIT OR Apache-2.0`.

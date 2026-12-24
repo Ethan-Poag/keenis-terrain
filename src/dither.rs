@@ -15,26 +15,67 @@
     clippy::similar_names
 )]
 
-#[inline]
-fn fade(t: f32) -> f32 {
+use std::cell::Cell;
+
+const fn fade_const(t: f32) -> f32 {
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
 
-#[inline]
-fn hash01(ix: i32, iz: i32) -> f32 {
-    let mut n = (ix as u32).wrapping_mul(0x8da6_b343) ^ (iz as u32).wrapping_mul(0xd816_3841);
-    n = n.wrapping_mul(0x9e37_79b9) ^ (n >> 16);
-    (n & 0x00ff_ffff) as f32 / 16_777_215.0
+const fn make_fade_lut<const N: usize>() -> [f32; N] {
+    let mut out = [0.0f32; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = fade_const(((i as f64) / (N as f64)) as f32);
+        i += 1;
+    }
+    out
 }
 
-#[inline]
-fn value(x: f32, z: f32) -> f32 {
-    let x0 = x.floor() as i32;
-    let z0 = z.floor() as i32;
-    let tx = fade(x - x0 as f32);
-    let tz = fade(z - z0 as f32);
-    let a = hash01(x0, z0) * (1.0 - tx) + hash01(x0 + 1, z0) * tx;
-    let b = hash01(x0, z0 + 1) * (1.0 - tx) + hash01(x0 + 1, z0 + 1) * tx;
+const FADE_16: [f32; 16] = make_fade_lut::<16>();
+const FADE_32: [f32; 32] = make_fade_lut::<32>();
+const FADE_128: [f32; 128] = make_fade_lut::<128>();
+
+#[inline(always)]
+fn value_lattice(x0: i32, z0: i32, tx: f32, tz: f32) -> f32 {
+    let x0m = (x0 as u32).wrapping_mul(0x8da6_b343);
+    let x1m = (x0.wrapping_add(1) as u32).wrapping_mul(0x8da6_b343);
+    let z0m = (z0 as u32).wrapping_mul(0xd816_3841);
+    let z1m = (z0.wrapping_add(1) as u32).wrapping_mul(0xd816_3841);
+
+    let p00 = x0m ^ z0m;
+    let p10 = x1m ^ z0m;
+    let p01 = x0m ^ z1m;
+    let p11 = x1m ^ z1m;
+
+    let i00 = ((p00.wrapping_mul(0x9e37_79b9) ^ (p00 >> 16)) & 0x00ff_ffff) as i32;
+    let i10 = ((p10.wrapping_mul(0x9e37_79b9) ^ (p10 >> 16)) & 0x00ff_ffff) as i32;
+    let i01 = ((p01.wrapping_mul(0x9e37_79b9) ^ (p01 >> 16)) & 0x00ff_ffff) as i32;
+    let i11 = ((p11.wrapping_mul(0x9e37_79b9) ^ (p11 >> 16)) & 0x00ff_ffff) as i32;
+
+    #[cfg(target_arch = "x86_64")]
+    let (h00, h10, h01, h11) = {
+        use std::arch::x86_64::{_mm_cvtepi32_ps, _mm_div_ps, _mm_set1_ps, _mm_set_epi32, _mm_storeu_ps};
+        // SAFETY: SSE2 is guaranteed on all x86_64 targets; all four integers are in 0..2^24.
+        unsafe {
+            let vi = _mm_set_epi32(i11, i01, i10, i00);
+            let vf = _mm_cvtepi32_ps(vi);
+            let vh = _mm_div_ps(vf, _mm_set1_ps(16_777_215.0));
+            let mut tmp = [0.0f32; 4];
+            _mm_storeu_ps(tmp.as_mut_ptr(), vh);
+            (tmp[0], tmp[1], tmp[2], tmp[3])
+        }
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let (h00, h10, h01, h11) = (
+        i00 as f32 / 16_777_215.0,
+        i10 as f32 / 16_777_215.0,
+        i01 as f32 / 16_777_215.0,
+        i11 as f32 / 16_777_215.0,
+    );
+
+    let om_tx = 1.0 - tx;
+    let a = h00 * om_tx + h10 * tx;
+    let b = h01 * om_tx + h11 * tx;
     a * (1.0 - tz) + b * tz
 }
 
@@ -45,10 +86,19 @@ fn value(x: f32, z: f32) -> f32 {
 #[must_use]
 #[inline]
 pub fn value_dither(x: i32, z: i32) -> f32 {
-    let xf = x as f32;
-    let zf = z as f32;
-    (0.65 * value(xf / 16.0, zf / 16.0) + 0.35 * value(xf / 32.0 + 17.0, zf / 32.0 + 9.0))
-        .clamp(0.0, 1.0)
+    let v16 = value_lattice(
+        x >> 4,
+        z >> 4,
+        FADE_16[(x & 15) as usize],
+        FADE_16[(z & 15) as usize],
+    );
+    let v32 = value_lattice(
+        (x >> 5).wrapping_add(17),
+        (z >> 5).wrapping_add(9),
+        FADE_32[(x & 31) as usize],
+        FADE_32[(z & 31) as usize],
+    );
+    (0.65 * v16 + 0.35 * v32).clamp(0.0, 1.0)
 }
 
 /// Wavelength of the slow wander in [`height_threshold_jitter`].
@@ -62,6 +112,35 @@ pub const JITTER_FINE_SCALE: f32 = 4.0;
 /// Hard bound on [`height_threshold_jitter`], in blocks.
 pub const JITTER_MAX: f32 = 8.0;
 
+#[derive(Clone, Copy)]
+struct LastJitter {
+    x: i32,
+    z: i32,
+    val: f32,
+    valid: bool,
+}
+
+thread_local! {
+    static LAST_JITTER: Cell<LastJitter> = const {
+        Cell::new(LastJitter { x: 0, z: 0, val: 0.0, valid: false })
+    };
+}
+
+/// Pure (uncached) computation of [`height_threshold_jitter`].
+#[inline]
+fn height_threshold_jitter_compute(x: i32, z: i32) -> f32 {
+    let xs = i64::from(x) + 64;
+    let zs = i64::from(z) + 32;
+    let wander = value_lattice(
+        ((xs >> 7) + 101) as i32,
+        ((zs >> 7) + 67) as i32,
+        FADE_128[(xs & 127) as usize],
+        FADE_128[(zs & 127) as usize],
+    );
+    ((wander - 0.5) * JITTER_WANDER_SCALE + (value_dither(x, z) - 0.5) * JITTER_FINE_SCALE)
+        .clamp(-JITTER_MAX, JITTER_MAX)
+}
+
 /// Offset in blocks (`-JITTER_MAX..=JITTER_MAX`) added to a fixed-Y threshold at block
 /// (`x`, `z`), so a sharp height cutoff wanders instead of drawing a flat line on a slope.
 ///
@@ -71,12 +150,20 @@ pub const JITTER_MAX: f32 = 8.0;
 #[must_use]
 #[inline]
 pub fn height_threshold_jitter(x: i32, z: i32) -> f32 {
-    let wander = value(
-        x as f32 / JITTER_WANDER_WAVELENGTH + JITTER_WANDER_OFFSET.0,
-        z as f32 / JITTER_WANDER_WAVELENGTH + JITTER_WANDER_OFFSET.1,
-    );
-    ((wander - 0.5) * JITTER_WANDER_SCALE + (value_dither(x, z) - 0.5) * JITTER_FINE_SCALE)
-        .clamp(-JITTER_MAX, JITTER_MAX)
+    LAST_JITTER.with(|cell| {
+        let last = cell.get();
+        if last.valid && last.x == x && last.z == z {
+            return last.val;
+        }
+        let val = height_threshold_jitter_compute(x, z);
+        cell.set(LastJitter {
+            x,
+            z,
+            val,
+            valid: true,
+        });
+        val
+    })
 }
 
 /// `threshold` moved by [`height_threshold_jitter`] at (`x`, `z`); compare `y >= result`.
@@ -135,6 +222,40 @@ mod tests {
         assert_eq!(
             jittered_threshold(97.0, 953, 339),
             97.0 + height_threshold_jitter(953, 339)
+        );
+    }
+
+    #[test]
+    fn dither_and_jitter_retain_1b_resolution_at_30m() {
+        // Wave-2 D4-P0-3: f64 lattice coordinates prevent 2x2 checkerboard collapse at ±30M.
+        let mut distinct_dither = 0usize;
+        let mut distinct_jitter = 0usize;
+        for z in 0..8 {
+            let x = 30_000_000 + z * 2;
+            if value_dither(x, z).to_bits() != value_dither(x + 1, z).to_bits() {
+                distinct_dither += 1;
+            }
+            if height_threshold_jitter(x, z).to_bits() != height_threshold_jitter(x + 1, z).to_bits()
+            {
+                distinct_jitter += 1;
+            }
+            let nx = -30_000_000 - z * 2;
+            if value_dither(nx, -z).to_bits() != value_dither(nx - 1, -z).to_bits() {
+                distinct_dither += 1;
+            }
+            if height_threshold_jitter(nx, -z).to_bits()
+                != height_threshold_jitter(nx - 1, -z).to_bits()
+            {
+                distinct_jitter += 1;
+            }
+        }
+        assert!(
+            distinct_dither >= 12,
+            "value_dither collapsed at ±30M ({distinct_dither}/16 distinct)"
+        );
+        assert!(
+            distinct_jitter >= 12,
+            "height_threshold_jitter collapsed at ±30M ({distinct_jitter}/16 distinct)"
         );
     }
 }

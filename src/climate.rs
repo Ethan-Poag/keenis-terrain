@@ -103,7 +103,12 @@ const POINTS: [(f32, f32, f32); 3] = [(0.0, 1.0, 0.0), (560.0, 1.0, 0.0), (1100.
 pub fn desert_fix_weight(x: i32, z: i32) -> f32 {
     let dx = coord(x) + k(-100.0);
     let dz = coord(z) + k(-730.0);
-    let location = (dx * dx + dz * dz).sqrt();
+    let d2 = dx * dx + dz * dz;
+    // Exact in f32: 1100.0 * 1100.0 == 1_210_000.0, and POINTS[2] = (1100.0, 0.0, 0.0).
+    if d2 >= 1_210_000.0 {
+        return 0.0;
+    }
+    let location = d2.sqrt();
     let n = POINTS.len();
     let after = POINTS.partition_point(|p| location >= p.0);
     if after == 0 {
